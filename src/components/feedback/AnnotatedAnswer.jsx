@@ -10,6 +10,7 @@ import SketchCanvas, { PromptInk } from '../sketch/SketchCanvas.jsx'
 import { PROMPT_BOX_CLASS, GROUP_BOX_CLASS } from '../sketch/promptBoxes.js'
 import { hasSketch } from '../../utils/sketch.js'
 import { groupMap } from '../../utils/questionTree.js'
+import { DATASET_PRINT_NOTE } from '../../utils/sectionTypes.js'
 import StickyNote, { NoteBadge } from './StickyNote.jsx'
 
 export const ANSWER_HTML_CLASS = 'text-[15px] leading-relaxed text-gray-800 whitespace-pre-wrap [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_img]:max-w-full [&_img]:h-auto [&_img]:rounded-lg [&_table]:table-fixed [&_table]:mx-auto [&_table]:max-w-full [&_table]:border-collapse [&_table]:my-2 [&_td]:border [&_td]:border-gray-300 [&_td]:p-1.5 [&_td]:align-top [&_a]:text-indigo-600 [&_a]:underline'
@@ -497,6 +498,8 @@ export default function AnnotatedAnswer({
                     ? (experimentResult
                       ? <div ref={el => registerSection(sec.id, el)}><div data-fb-experiment><ExperimentReport result={experimentResult} /></div></div>
                       : <p className="text-sm text-gray-300">(실험 결과 미제출)</p>)
+                    : sec.type === 'dataset'
+                      ? <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{DATASET_PRINT_NOTE}</p>
                     : (showSketch && !html ? null : renderHtml(sec.id, html))}
                   {renderInlineNotes(sec.id)}
                 </div>

@@ -13,6 +13,7 @@ import { linkifyText } from '../../utils/linkifyText.js'
 import { renderMathInElement } from '../../utils/mathExpression.js'
 import { hasSketch } from '../../utils/sketch.js'
 import { groupMap } from '../../utils/questionTree.js'
+import { DATASET_PRINT_NOTE } from '../../utils/sectionTypes.js'
 import { readRosterCache } from '../../utils/rosterCache.js'
 import { resolveStudentIdentity, compareStudentIdentity } from '../../utils/studentIdentity.js'
 
@@ -409,6 +410,8 @@ function SectionsBody({ template, sub, includePrompts, includeScore, experimentR
                 ? (experimentResult
                   ? <div className="print-avoid-break"><ExperimentReport result={experimentResult} /></div>
                   : <p className="text-sm text-gray-400">(실험 결과 미제출)</p>)
+                : sec.type === 'dataset'
+                  ? <p className="text-xs text-gray-500">{DATASET_PRINT_NOTE}</p>
                 : (showSketch && !html ? null : <AnswerHtml html={html} />)}
             </div>
           </React.Fragment>

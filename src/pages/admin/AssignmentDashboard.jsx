@@ -5,6 +5,7 @@ import { useAuth } from '../../App.jsx'
 import { getAssignment, getPassage, subscribeSubmissions, reopenSubmission, restartSubmissionTimer, updateAssignment, releaseScores, getAssignmentClassrooms, startExam, pauseExam, resumeExam, openMakeupExam, clearMakeupExam, linkSubmissionToRoster, forceSubmitSubmission, saveTeacherMemo, subscribeTeacherMemos } from '../../services/essay.js'
 import { releaseFeedbackForAssignment } from '../../services/feedback.js'
 import { getTemplate } from '../../services/reportTemplates.js'
+import { isAutoSection } from '../../utils/sectionTypes.js'
 import { rtdb } from '../../firebase.js'
 import AiFlagBadge from '../../components/AiFlagBadge.jsx'
 import PresenceBadge from '../../components/PresenceBadge.jsx'
@@ -679,7 +680,7 @@ export default function AssignmentDashboard() {
   // sections.{id}.* dot-path 증가) 대시보드 표시용으로 섹션들을 합산해서 보여준다.
   function sectionCompletion(sub) {
     // 실험 결과 섹션은 글을 쓰는 칸이 아니라 작성 진행도에서 뺀다 (실험 열에서 따로 보여줌)
-    const secs = (template?.sections || []).filter(s => s.type !== 'experiment')
+    const secs = (template?.sections || []).filter(s => !isAutoSection(s))
     if (!secs.length) return null
     const done = secs.filter(s => sectionHasAnswer(sub.sections?.[s.id], htmlToPlainText(sub.sections?.[s.id]?.text || ''))).length
     return { done, total: secs.length }
@@ -782,6 +783,15 @@ export default function AssignmentDashboard() {
           {lateCount > 0 && <span className="text-xs font-medium text-rose-600">지각 {lateCount}명</span>}
           {roster && absenceMeaningful && (
             <span className={`text-xs ${filteredAbsent.length > 0 ? 'font-medium text-orange-600' : 'text-gray-400'}`}>미참여 {filteredAbsent.length}명</span>
+          )}
+          {assignment.dataCollection?.design && (
+            <button
+              onClick={() => navigate(`/admin/assignments/${assignmentId}/data`)}
+              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-emerald-700"
+              title="반별 모둠 편성, 학급 데이터 진행 현황, 분석 제외, 수집 마감, CSV/XLSX 내려받기"
+            >
+              📊 공동 데이터
+            </button>
           )}
           {selectedPrint.length > 0 ? (
             <>

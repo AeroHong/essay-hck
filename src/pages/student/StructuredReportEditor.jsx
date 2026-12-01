@@ -4,6 +4,7 @@ import { htmlToPlainText } from '../../utils/richText.js'
 import { linkifyText } from '../../utils/linkifyText.js'
 import { sanitizePassageHtml } from '../../utils/sanitizeHtml.js'
 import ExperimentReport from '../../components/experiment/ExperimentReport.jsx'
+import DatasetSection from '../../components/data/DatasetSection.jsx'
 import SketchCanvas, { PromptInk } from '../../components/sketch/SketchCanvas.jsx'
 import { PROMPT_BOX_CLASS, GROUP_BOX_CLASS } from '../../components/sketch/promptBoxes.js'
 import { sectionHasAnswer } from '../../utils/sketch.js'
@@ -20,7 +21,7 @@ function scrollToSection(id) {
  * 놓치지 않고 다 채우게 하는 것). 입력 위젯 자체는 자유서술과 같은 EssayEditor를 섹션마다
  * 하나씩 재사용한다 — 붙여넣기/타이핑 로깅도 그대로 따라오고, sectionId만 얹어 보낸다.
  */
-export default function StructuredReportEditor({ template, sections, onChange, disabled, logInput, logKeydown, logPaste, logInk, scores, experimentResult }) {
+export default function StructuredReportEditor({ template, sections, onChange, disabled, logInput, logKeydown, logPaste, logInk, scores, experimentResult, assignment }) {
   // 최신 섹션 묶음을 ref로 읽는다 — 이미지 업로드처럼 await 뒤에 도착하는 onChange는 예전
   // 렌더의 sections를 붙잡고 있어서, 그대로 펼치면 그사이 다른 문항에 쓴 내용이 옛 값으로
   // 되돌아간 채 자동저장됐다("쓰다가 날아갔어요"). 같은 틱에 두 번 바뀌어도 앞의 변경이
@@ -73,6 +74,8 @@ export default function StructuredReportEditor({ template, sections, onChange, d
         {template.sections.map(sec => {
           const filled = sec.type === 'experiment'
             ? Boolean(experimentResult)
+            : sec.type === 'dataset'
+            ? true
             : sectionHasAnswer(sections[sec.id], htmlToPlainText(sections[sec.id]?.text || ''))
           return (
             <button
@@ -169,6 +172,9 @@ export default function StructuredReportEditor({ template, sections, onChange, d
                     : <p className="rounded-xl border border-dashed border-gray-300 bg-white px-4 py-6 text-center text-sm text-gray-400">
                         위의 [실험 시작]으로 영상을 분석하고 "과제에 결과 제출"을 누르면 여기에 실험 보고서가 자동으로 들어갑니다.
                       </p>
+                ) : sec.type === 'dataset' ? (
+                  // 공동 데이터 섹션: 내 반의 학급 데이터표(입력은 공동 데이터 화면에서)
+                  <DatasetSection assignment={assignment} />
                 ) : sec.drawImage?.url ? null : <div>
                   <EssayEditor
                     minHeight={120}

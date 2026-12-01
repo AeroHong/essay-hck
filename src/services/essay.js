@@ -148,6 +148,8 @@ export async function createAssignment(data) {
     // 실험 연결 — {tool:'motion-tracker', mode:'free', required} 또는 null.
     // 학생 작성 화면에 실험 카드를 띄우고 대시보드에 실험 열을 추가한다(services/experiments.js).
     experiment: data.experiment || null,
+    // 공동 데이터 수집 — {design} 또는 null(utils/dataCollection.js). 반별 측정 데이터는 essayDataSets.
+    dataCollection: data.dataCollection || null,
     title: data.title || '',
     dueAt: data.dueAt || null,
     wordLimit: data.wordLimit || null,

@@ -388,7 +388,9 @@ export default function ReplayView() {
           // 실험 결과 섹션은 제출된 보고서 PNG(학생이 정한 배치 그대로)를 그림으로 넣는다
           html: sec.type === 'experiment'
             ? (experimentResult?.pngUrl ? `<p><img src="${experimentResult.pngUrl}" alt="실험 보고서"></p>` : '<p>(실험 결과 미제출)</p>')
-            : submission?.sections?.[sec.id]?.text || ''
+            : sec.type === 'dataset'
+              ? '<p>(공동 데이터 — 반 전체 데이터표는 공동 데이터 화면에서 내려받기)</p>'
+              : submission?.sections?.[sec.id]?.text || ''
         }))
         : [{ html: submission?.text || '' }]
       await exportAnswerToDocx({ title: assignment?.title, studentName: submission?.studentName, sections })

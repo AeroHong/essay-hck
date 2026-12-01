@@ -15,6 +15,8 @@ import AssignmentEditor from './pages/admin/AssignmentEditor.jsx'
 import AssignmentDashboard from './pages/admin/AssignmentDashboard.jsx'
 import ReplayView from './pages/admin/ReplayView.jsx'
 import PrintSubmissions from './pages/admin/PrintSubmissions.jsx'
+import DataCollectionAdmin from './pages/admin/DataCollectionAdmin.jsx'
+import DataEntryPage from './pages/student/DataEntryPage.jsx'
 import TemplateList from './pages/admin/templates/TemplateList.jsx'
 import TemplateEditor from './pages/admin/templates/TemplateEditor.jsx'
 import QuestionSetEditor from './pages/admin/templates/QuestionSetEditor.jsx'
@@ -227,6 +229,7 @@ export default function App() {
           <Route path="/login" element={<LoginPage />} />
 
           <Route path="/write/:assignmentId" element={<RequireAuth><EssayWritePage /></RequireAuth>} />
+          <Route path="/data/:assignmentId" element={<RequireAuth><DataEntryPage /></RequireAuth>} />
 
           <Route path="/admin" element={<RequireAdmin><AdminHome /></RequireAdmin>} />
           {/* 사용법은 로그인·교사 승인 없이도 볼 수 있다 — 승인 전인 선생님이 미리 읽어볼 수 있게. */}
@@ -238,6 +241,7 @@ export default function App() {
           <Route path="/admin/assignments/:assignmentId/edit" element={<RequireTeacherOnly><AssignmentEditor /></RequireTeacherOnly>} />
           <Route path="/admin/assignments/:assignmentId" element={<RequireTeacherOnly><AssignmentDashboard /></RequireTeacherOnly>} />
           <Route path="/admin/assignments/:assignmentId/print" element={<RequireTeacherOnly><PrintSubmissions /></RequireTeacherOnly>} />
+          <Route path="/admin/assignments/:assignmentId/data" element={<RequireTeacherOnly><DataCollectionAdmin /></RequireTeacherOnly>} />
           <Route path="/admin/assignments/:assignmentId/student/:uid" element={<RequireTeacherOnly><ReplayView /></RequireTeacherOnly>} />
           <Route path="/admin/templates" element={<RequireTeacherOnly><TemplateList /></RequireTeacherOnly>} />
           <Route path="/admin/templates/new" element={<RequireTeacherOnly><TemplateEditor /></RequireTeacherOnly>} />

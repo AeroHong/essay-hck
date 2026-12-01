@@ -7,6 +7,8 @@ import { hasClassroomConfig, signInToClassroom, listMyCourses, createCourseWork,
 import { nowForDatetimeLocal } from '../../utils/datetimeLocal.js'
 import { EXPERIMENT_MODES } from '../../services/experiments.js'
 import AppHeader from '../../components/brand/AppHeader.jsx'
+import DesignEditor, { normalizeDesign, toEditorDesign } from '../../components/data/DesignEditor.jsx'
+import { DESIGN_PRESETS, validateDesign } from '../../utils/dataCollection.js'
 
 /** <input type="datetime-local">의 min 속성용 — 지금 이 순간을 로컬 시간대 "YYYY-MM-DDTHH:mm"로. */
 export default function AssignmentEditor() {
@@ -37,6 +39,10 @@ export default function AssignmentEditor() {
   const [experimentEnabled, setExperimentEnabled] = useState(false)
   const [experimentMode, setExperimentMode] = useState('free')
   const [experimentRequired, setExperimentRequired] = useState(true)
+  // 공동 데이터 수집 — 모둠이 함께 측정값을 모으는 실험 설계(utils/dataCollection.js). 배정 문서의
+  // dataCollection.design에 저장하고, 반별 측정 데이터는 essayDataSets에 따로 쌓인다.
+  const [dataEnabled, setDataEnabled] = useState(false)
+  const [dataDesign, setDataDesign] = useState(() => toEditorDesign(DESIGN_PRESETS.pendulum.design))
   const [status, setStatus] = useState('open')
   const [saving, setSaving] = useState(false)
   const [loading, setLoading] = useState(isEdit || isCopy)
@@ -93,6 +99,10 @@ export default function AssignmentEditor() {
           if (assignment.experiment) {
             setExperimentMode(assignment.experiment.mode || 'free')
             setExperimentRequired(assignment.experiment.required !== false)
+          }
+          if (assignment.dataCollection?.design) {
+            setDataEnabled(true)
+            setDataDesign(toEditorDesign(assignment.dataCollection.design))
           }
           if (!isCopy) setStatus(assignment.status || 'open')
         } else if (!isEdit) {
@@ -168,6 +178,13 @@ export default function AssignmentEditor() {
       ? { tool: 'motion-tracker', mode: experimentMode, required: experimentRequired }
       : null
     const effectiveFocusGuard = experimentEnabled ? false : focusGuardEnabled
+    let dataCollection = null
+    if (dataEnabled) {
+      const design = normalizeDesign(dataDesign)
+      const designErrors = validateDesign(design)
+      if (designErrors.length) { alert(`공동 데이터 수집 설계를 확인해 주세요.\n\n· ${designErrors.join('\n· ')}`); return }
+      dataCollection = { design }
+    }
 
     setSaving(true)
     setClassroomError('')
@@ -183,7 +200,8 @@ export default function AssignmentEditor() {
           waitingRoomEnabled,
           timeLimitMinutes: parsedTimeLimit,
           focusGuardEnabled: effectiveFocusGuard,
-          experiment
+          experiment,
+          dataCollection
         })
         navigate(`/admin/assignments/${assignmentId}`)
         return
@@ -198,6 +216,7 @@ export default function AssignmentEditor() {
         timeLimitMinutes: parsedTimeLimit,
         focusGuardEnabled: effectiveFocusGuard,
         experiment,
+        dataCollection,
         title: title.trim(),
         dueAt,
         wordLimit: wordLimit ? Number(wordLimit) : null
@@ -405,6 +424,27 @@ export default function AssignmentEditor() {
                 />
                 실험 결과를 제출해야 보고서를 제출할 수 있음
               </label>
+            </div>
+          )}
+        </div>
+
+        <div className="rounded-xl border border-gray-200 bg-white p-3.5">
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={dataEnabled}
+              onChange={e => setDataEnabled(e.target.checked)}
+              className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-300"
+            />
+            <span className="text-sm font-bold text-gray-800">📊 공동 데이터 수집 (모둠별 측정 → 학급 데이터)</span>
+          </label>
+          <p className="mt-1.5 text-xs text-gray-400">
+            켜면 모둠마다 맡은 조건의 측정값을 입력하고, 반 전체가 하나의 데이터표를 함께 씁니다. 모둠 편성·진행 현황·내려받기(CSV/XLSX)는
+            배정 대시보드의 '📊 공동 데이터'에서 합니다. 보고서 양식에 '📊 공동 데이터' 섹션을 넣으면 학급 데이터표가 보고서에 들어갑니다.
+          </p>
+          {dataEnabled && (
+            <div className="mt-3">
+              <DesignEditor design={dataDesign} onChange={setDataDesign} locked={isEdit} />
             </div>
           )}
         </div>

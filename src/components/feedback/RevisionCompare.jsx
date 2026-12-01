@@ -2,6 +2,7 @@ import React, { useMemo } from 'react'
 import katex from 'katex'
 import { answerToTokens, diffTokens, rangeChanged, tokenRangeOfText, tokensText } from '../../utils/textDiff.js'
 import { locateInText } from '../../utils/feedbackAnchors.js'
+import { isAutoSection } from '../../utils/sectionTypes.js'
 import { NoteBadge, NoteText, NOTE_STYLES } from './StickyNote.jsx'
 
 const TEXT_KEY = '__text__'
@@ -50,7 +51,7 @@ function Token({ tok }) {
 export default function RevisionCompare({ usesSections, template, baseline, baselineAt, submission, notes }) {
   const result = useMemo(() => {
     const secs = usesSections
-      ? (template?.sections || []).filter(s => s.type !== 'experiment')
+      ? (template?.sections || []).filter(s => !isAutoSection(s))
       : [{ id: TEXT_KEY, heading: null }]
     const rows = secs.map(sec => {
       const baseHtml = sec.id === TEXT_KEY ? baseline.text : baseline.sections?.[sec.id]

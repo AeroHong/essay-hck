@@ -30,6 +30,7 @@ import AnnotatedAnswer from '../../components/feedback/AnnotatedAnswer.jsx'
 import { subscribeFeedback } from '../../services/feedback.js'
 import { subscribeExperimentResult, buildExperimentUrl, EXPERIMENT_MODES } from '../../services/experiments.js'
 import { sectionHasAnswer } from '../../utils/sketch.js'
+import { isAutoSection } from '../../utils/sectionTypes.js'
 import { LogoMark } from '../../components/brand/Logo.jsx'
 
 // 피드백이 없을 때도 같은 배열을 넘겨 AnnotatedAnswer가 매 렌더마다 형광펜을 다시 씌우지 않게 한다.
@@ -385,7 +386,7 @@ export default function EssayWritePage() {
 
   const requiredMissing = usesSections
     // 실험 결과 섹션은 글을 쓰는 칸이 아니라 제외 — 실험 제출 여부는 experimentMissing이 따로 본다
-    ? (template?.sections || []).filter(s => s.type !== 'experiment' && s.required && !sectionHasAnswer(sections[s.id], htmlToPlainText(sections[s.id]?.text || '')))
+    ? (template?.sections || []).filter(s => !isAutoSection(s) && s.required && !sectionHasAnswer(sections[s.id], htmlToPlainText(sections[s.id]?.text || '')))
     : []
   const experimentMissing = hasExperiment && assignment.experiment.required !== false && !experimentResult
   const canSubmit = !experimentMissing && (usesSections
@@ -687,6 +688,21 @@ export default function EssayWritePage() {
                   />
                 )}
 
+                {assignment.dataCollection?.design && (
+                  <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-emerald-900">📊 공동 데이터 — {assignment.dataCollection.design.title || '모둠 측정'}</p>
+                      <p className="text-xs text-emerald-800">모둠이 맡은 조건의 측정값을 입력하고, 반 전체 데이터를 보고 내려받을 수 있어요.</p>
+                    </div>
+                    <button
+                      onClick={() => navigate(`/data/${assignmentId}`)}
+                      className="min-h-[44px] rounded-xl bg-emerald-600 px-4 text-sm font-bold text-white hover:bg-emerald-700"
+                    >
+                      데이터 입력·보기 →
+                    </button>
+                  </div>
+                )}
+
                 {feedbackNotes.length > 0 && (
                   <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
                     <span className="font-semibold">📝 선생님 피드백 {feedbackNotes.length}개</span>
@@ -733,6 +749,7 @@ export default function EssayWritePage() {
                     logInk={locked ? undefined : handleLogInk}
                     scores={sectionScores}
                     experimentResult={experimentResult}
+                    assignment={assignment}
                   />
                 ) : (
                   <EssayEditor

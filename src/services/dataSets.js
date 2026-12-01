@@ -1,0 +1,97 @@
+import {
+  addDoc, collection, deleteDoc, doc, getDocs, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch
+} from 'firebase/firestore'
+import { auth, db } from '../firebase.js'
+
+// ─── 공동 데이터 수집(essayDataSets) ─────────────────────────────
+//
+// 배정 하나에 반마다 데이터 세트 하나: essayDataSets/{setId} = {assignmentId, teacherUid, label('1반'),
+//   members: {학번 또는 'name:이름': {no, name, team}}, status: 'collecting' | 'locked'}
+// 측정 행: essayDataSets/{setId}/rows/{t모둠-순번} = {team, seq, trial, cond, values, flag,
+//   updatedBy, updatedByName, updatedAt, excluded?, excludeReason?}
+// 설계(어떤 행이 있는지)는 배정 문서의 dataCollection.design에 있다(utils/dataCollection.js planRows).
+// 성적은 여기에 저장하지 않는다 — 편성 계산은 교사 브라우저에서만 하고 결과(모둠 번호)만 남긴다.
+// 잠금 규칙(수집 중·배정 열림·교사 전용 필드)은 firestore.rules가 강제한다.
+
+const SETS = 'essayDataSets'
+
+/** 배정의 데이터 세트(반) 목록 실시간 구독 — 반 이름 순 */
+export function subscribeDataSets(assignmentId, callback) {
+  const q = query(collection(db, SETS), where('assignmentId', '==', assignmentId))
+  return onSnapshot(q, snap => {
+    const list = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+    list.sort((a, b) => (a.label || '').localeCompare(b.label || '', 'ko', { numeric: true }))
+    callback(list)
+  }, err => {
+    console.error('데이터 세트 구독 실패:', err)
+    callback(null, err)
+  })
+}
+
+export async function createDataSet(assignment, label) {
+  const ref = await addDoc(collection(db, SETS), {
+    assignmentId: assignment.id,
+    teacherUid: assignment.createdBy,
+    label: String(label || '').trim() || '우리 반',
+    members: {},
+    status: 'collecting',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  })
+  return ref.id
+}
+
+export async function updateDataSet(setId, patch) {
+  await updateDoc(doc(db, SETS, setId), { ...patch, updatedAt: serverTimestamp() })
+}
+
+/** 반 삭제 — 측정 행까지 지운다(교사 전용). */
+export async function deleteDataSet(setId) {
+  const rows = await getDocs(collection(db, SETS, setId, 'rows'))
+  for (let i = 0; i < rows.docs.length; i += 400) {
+    const batch = writeBatch(db)
+    rows.docs.slice(i, i + 400).forEach(d => batch.delete(d.ref))
+    await batch.commit()
+  }
+  await deleteDoc(doc(db, SETS, setId))
+}
+
+/** 측정 행 실시간 구독 — {rowId: data}. 오류면 callback(null, err) */
+export function subscribeRows(setId, callback) {
+  return onSnapshot(collection(db, SETS, setId, 'rows'), snap => {
+    callback(Object.fromEntries(snap.docs.map(d => [d.id, d.data()])))
+  }, err => {
+    console.error('측정 행 구독 실패:', err)
+    callback(null, err)
+  })
+}
+
+/**
+ * 측정 행 저장(학생·교사 공용). 지운 측정값은 null로 보낸다 — merge 저장이라 키를 빼면 예전 값이 남는다.
+ * 교사 전용 필드(excluded·excludeReason)는 건드리지 않는다.
+ * @param {string} setId
+ * @param {{id, team, seq, trial, cond}} plan planRows의 한 행
+ * @param {{values: Record<string, number|null>, flag: boolean}} data
+ * @param {string} byName 입력한 사람 이름(교사 화면 표시용)
+ */
+export async function saveRow(setId, plan, { values, flag }, byName) {
+  await setDoc(doc(db, SETS, setId, 'rows', plan.id), {
+    team: plan.team,
+    seq: plan.seq,
+    trial: plan.trial,
+    cond: plan.cond,
+    values,
+    flag: Boolean(flag),
+    updatedBy: auth.currentUser?.uid || '',
+    updatedByName: byName || '',
+    updatedAt: serverTimestamp()
+  }, { merge: true })
+}
+
+/** 교사: 분석 제외 지정/해제 — 사유를 남긴다. 행이 아직 없으면(미입력) 만들지 않는다. */
+export async function setRowExcluded(setId, rowId, excluded, reason = '') {
+  await updateDoc(doc(db, SETS, setId, 'rows', rowId), {
+    excluded: Boolean(excluded),
+    excludeReason: excluded ? String(reason || '').trim() : ''
+  })
+}

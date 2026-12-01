@@ -1,0 +1,178 @@
+import { describe, it, expect } from 'vitest'
+import {
+  DESIGN_PRESETS, cloneDesign, validateDesign, teamAssignments, planRows, planRowCount,
+  parseFormula, evalFormula, rowValues, parseMeasureInput, textToRows, parseRosterRows,
+  snakeGroups, findMember, buildExportTable, tableToCsv, formatCond
+} from './dataCollection.js'
+
+const pendulum = () => cloneDesign(DESIGN_PRESETS.pendulum.design)
+
+describe('설계 프리셋', () => {
+  it('모든 프리셋이 검사를 통과한다', () => {
+    for (const [key, p] of Object.entries(DESIGN_PRESETS)) {
+      expect(validateDesign(p.design), key).toEqual([])
+    }
+  })
+})
+
+describe('단진자 배정표', () => {
+  it('24조건 × 3회 = 72행, 모둠당 9행, 조건마다 3행', () => {
+    const rows = planRows(pendulum())
+    expect(rows).toHaveLength(72)
+    expect(planRowCount(pendulum())).toBe(72)
+    for (let t = 1; t <= 8; t += 1) expect(rows.filter(r => r.team === t)).toHaveLength(9)
+    const byCond = {}
+    for (const r of rows) {
+      const k = JSON.stringify(r.cond)
+      byCond[k] = (byCond[k] || 0) + 1
+    }
+    expect(Object.keys(byCond)).toHaveLength(24)
+    expect(Object.values(byCond).every(n => n === 3)).toBe(true)
+  })
+
+  it('계획서 표처럼 1모둠 0.5 m·50 g, 2모둠 0.5 m·100 g', () => {
+    const teams = teamAssignments(pendulum())
+    expect(teams[0].splitCombos).toEqual([{ L: 0.5, m: 50 }])
+    expect(teams[1].splitCombos).toEqual([{ L: 0.5, m: 100 }])
+    expect(teams[7].splitCombos).toEqual([{ L: 1.1, m: 100 }])
+  })
+
+  it('행 id는 모둠-순번이고 겹치지 않는다', () => {
+    const ids = planRows(pendulum()).map(r => r.id)
+    expect(new Set(ids).size).toBe(ids.length)
+    expect(ids[0]).toBe('t1-1')
+  })
+
+  it('모둠이 조합보다 적으면 한 모둠이 여러 조합, 많으면 반복', () => {
+    const d = pendulum()
+    d.teamCount = 4
+    expect(teamAssignments(d).map(t => t.splitCombos.length)).toEqual([2, 2, 2, 2])
+    d.teamCount = 10
+    const t = teamAssignments(d)
+    expect(t[8].splitCombos).toEqual(t[0].splitCombos)
+    expect(planRows(d)).toHaveLength(90)
+  })
+
+  it('조건 문구', () => {
+    expect(formatCond(pendulum(), { L: 0.5, m: 50, θ: 10 })).toBe('길이 0.5 m · 질량 50 g · 초기각 10 °')
+  })
+})
+
+describe('계산 열', () => {
+  it('16.80 s / 10 = 1.68 s, 제곱 2.8224 s²', () => {
+    const d = pendulum()
+    const plan = planRows(d)[0]
+    const v = rowValues(d, plan, { values: { t: 16.8 } })
+    expect(v.T).toBeCloseTo(1.68, 12)
+    expect(v.T2).toBeCloseTo(2.8224, 12)
+  })
+
+  it('측정값이 없으면 계산 열도 비운다(0으로 채우지 않음)', () => {
+    const d = pendulum()
+    const v = rowValues(d, planRows(d)[0], null)
+    expect(v.t).toBeNull()
+    expect(v.T).toBeNull()
+  })
+
+  it('식 문법: 우선순위·함수·곱 생략·유니코드 기호', () => {
+    const calc = (f, s = {}) => evalFormula(parseFormula(f), s)
+    expect(calc('2 + 3 * 4')).toBe(14)
+    expect(calc('-2^2')).toBe(-4)
+    expect(calc('2^3^2')).toBe(512)
+    expect(calc('4*pi^2*L/T^2', { L: 1, T: 2 })).toBeCloseTo(Math.PI ** 2, 12)
+    expect(calc('2L', { L: 3 })).toBe(6)
+    expect(calc('sin(rad(θ))', { θ: 30 })).toBeCloseTo(0.5, 12)
+    expect(calc('sqrt(x)', { x: -1 })).toBeNull()
+    expect(calc('1/x', { x: 0 })).toBeNull()
+    expect(calc('T²', { T: 3 })).toBe(9)
+  })
+
+  it('잘못된 식은 설계 검사에서 걸린다', () => {
+    const d = pendulum()
+    d.derived[0].formula = 't / Q'
+    expect(validateDesign(d).join()).toContain("모르는 기호 'Q'")
+    d.derived[0].formula = 't / (N'
+    expect(validateDesign(d).join()).toContain('읽을 수 없습니다')
+  })
+
+  it('기호 중복·예약어를 거른다', () => {
+    const d = pendulum()
+    d.measures[0].symbol = 'N'
+    expect(validateDesign(d).join()).toContain('두 번 이상')
+    d.measures[0].symbol = 'pi'
+    expect(validateDesign(d).join()).toContain('식에서 쓰는 이름')
+  })
+})
+
+describe('측정값 입력 검사', () => {
+  const m = { min: 0, max: null }
+  it('음수·0·숫자 아님을 거른다', () => {
+    expect(parseMeasureInput(m, '-1').error).toBeTruthy()
+    expect(parseMeasureInput(m, '0').error).toBeTruthy()
+    expect(parseMeasureInput(m, 'abc').error).toBeTruthy()
+    expect(parseMeasureInput(m, 'NaN').error).toBeTruthy()
+    expect(parseMeasureInput(m, '16,8')).toEqual({ value: 16.8, error: null })
+    expect(parseMeasureInput(m, '')).toEqual({ value: null, error: null })
+  })
+})
+
+describe('모둠 편성', () => {
+  it('머리글 있는 엑셀 복사본을 읽는다', () => {
+    const rows = textToRows('반\t학번\t이름\t중간고사\n1\t10101\t김가\t88\n1\t10102\t이나\t\n')
+    expect(parseRosterRows(rows)).toEqual([
+      { no: '10101', name: '김가', cls: '1', score: 88, team: null },
+      { no: '10102', name: '이나', cls: '1', score: null, team: null }
+    ])
+  })
+
+  it('머리글이 없어도 생김새로 짐작하고, "10101 홍길동" 한 칸도 나눈다', () => {
+    expect(parseRosterRows(textToRows('10101,김가,90\n10102,이나,80'))[1]).toMatchObject({ no: '10102', name: '이나', score: 80 })
+    expect(parseRosterRows(textToRows('이름,점수\n10103 박다,70'))[0]).toMatchObject({ no: '10103', name: '박다', score: 70 })
+  })
+
+  it('뱀 순서: 1등은 1모둠, 4·5등은 4모둠(모둠 4개)', () => {
+    const students = Array.from({ length: 8 }, (_, i) => ({ no: String(10101 + i), name: `s${i}`, score: 100 - i }))
+    const g = Object.fromEntries(snakeGroups(students, 4).map(s => [s.no, s.team]))
+    expect([g['10101'], g['10102'], g['10103'], g['10104']]).toEqual([1, 2, 3, 4])
+    expect([g['10105'], g['10106'], g['10107'], g['10108']]).toEqual([4, 3, 2, 1])
+  })
+
+  it('점수 없는 학생은 인원이 적은 모둠으로, 결과에 점수를 남기지 않는다', () => {
+    const out = snakeGroups([
+      { no: '1', name: 'a', score: 90 }, { no: '2', name: 'b', score: 80 }, { no: '3', name: 'c', score: 70 },
+      { no: '4', name: 'd', score: null }
+    ], 2)
+    expect(out.find(s => s.no === '4').team).toBe(1) // 1모둠 1명(90), 2모둠 2명(80·70)
+    expect(out.every(s => !('score' in s))).toBe(true)
+  })
+
+  it('본인 찾기: 학번 우선, 없으면 유일한 이름', () => {
+    const members = { 10101: { no: '10101', name: '김가', team: 1 }, 'name:이나': { no: '', name: '이나', team: 2 } }
+    expect(findMember(members, { no: '10101', name: '아무개' }).team).toBe(1)
+    expect(findMember(members, { no: '', name: '이나' }).team).toBe(2)
+    expect(findMember(members, { no: '99999', name: '없음' })).toBeNull()
+  })
+})
+
+describe('내보내기', () => {
+  it('채운 행만, 상태 표시, 개인 정보 없음, CSV 수식 차단', () => {
+    const d = pendulum()
+    const plan = planRows(d)
+    const saved = {
+      't1-1': { values: { t: 16.8 }, updatedByName: '김가' },
+      't1-2': { values: { t: 16.9 }, excluded: true },
+      't1-3': { values: { t: 17.0 }, flag: true }
+    }
+    const table = buildExportTable(d, plan, saved)
+    expect(table.rows).toHaveLength(3)
+    expect(table.rows.map(r => r.status)).toEqual(['valid', 'excluded', 'check'])
+    expect(table.rows[0]).toMatchObject({ row_id: 'T1-01', team: 1, trial: 1, L: 0.5, m: 50, θ: 10, N: 10, t: 16.8, T: 1.68, T2: 2.8224 })
+    expect(JSON.stringify(table)).not.toContain('김가')
+    expect(buildExportTable(d, plan, saved, { includeExcluded: false }).rows).toHaveLength(2)
+
+    const csv = tableToCsv(table)
+    expect(csv.startsWith('﻿')).toBe(true)
+    expect(csv.slice(1).split('\r\n')[0]).toBe('row_id,team,trial,길이 (m) [L],질량 (g) [m],초기각 (°) [θ],잰 주기 수 (회) [N],10주기 시간 (s) [t],주기 (s) [T],주기의 제곱 (s²) [T2],status')
+    expect(tableToCsv({ columns: [{ key: 'a', header: 'a' }], rows: [{ a: '=1+1' }] })).toContain("'=1+1")
+  })
+})

@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../../../App.jsx'
 import { getTemplate, createTemplate, updateTemplate, getTemplateKind, TEMPLATE_KIND_QUESTION_SET } from '../../../services/reportTemplates.js'
 import AppHeader from '../../../components/brand/AppHeader.jsx'
+import { isAutoSection } from '../../../utils/sectionTypes.js'
 
 function makeSectionId() {
   return `sec_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
@@ -117,7 +118,7 @@ export default function TemplateEditor() {
 
   function removeGroup(groupKey) {
     const items = form.sections.filter(s => s._g === groupKey)
-    const hasContent = items.some(s => s.heading.trim() || s.guidance.trim() || s.type === 'experiment')
+    const hasContent = items.some(s => s.heading.trim() || s.guidance.trim() || isAutoSection(s))
     if (hasContent && !window.confirm(`이 그룹의 응답 ${items.length}개를 모두 삭제할까요?`)) return
     setForm(prev => ({ ...prev, sections: prev.sections.filter(s => s._g !== groupKey) }))
   }
@@ -148,11 +149,12 @@ export default function TemplateEditor() {
   async function handleSave() {
     if (!form.title.trim()) { alert('양식 제목을 입력해주세요.'); return }
     const sections = form.sections
-      .filter(s => s.heading.trim() || s.groupLabel.trim() || s.type === 'experiment')
+      .filter(s => s.heading.trim() || s.groupLabel.trim() || isAutoSection(s))
       .map(s => ({
         id: s.id,
         // 'experiment': 학생이 Motion Tracker에서 제출한 실험 결과가 자동으로 들어가는 섹션 (입력란 없음)
-        type: s.type === 'experiment' ? 'experiment' : 'text',
+        // 'dataset': 공동 데이터 수집의 학급 데이터표가 자동으로 들어가는 섹션 (입력란 없음)
+        type: isAutoSection(s) ? s.type : 'text',
         groupLabel: s.groupLabel.trim(),
         heading: s.heading.trim(),
         guidance: s.guidance.trim(),
@@ -256,7 +258,7 @@ export default function TemplateEditor() {
 
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs text-gray-400">응답 종류</span>
-                      {[['text', '✍ 서술 입력'], ['experiment', '🎥 실험 결과 (자동 삽입)']].map(([value, label]) => (
+                      {[['text', '✍ 서술 입력'], ['experiment', '🎥 실험 결과 (자동 삽입)'], ['dataset', '📊 공동 데이터 (자동 삽입)']].map(([value, label]) => (
                         <button
                           key={value}
                           type="button"
@@ -286,7 +288,14 @@ export default function TemplateEditor() {
                       <textarea className={`${inputClass} resize-none`} rows={2} value={s.guidance} onChange={e => setSection(idx, { guidance: e.target.value })} placeholder="예: 내가 탐구하고 싶은 주제를 한 문장으로 표현한다." />
                     </div>
 
-                    {s.type !== 'experiment' && <div className="flex flex-wrap items-center gap-4">
+                    {s.type === 'dataset' && (
+                      <p className="rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                        배정에서 "📊 공동 데이터 수집"을 켜면, 이 자리에 학생이 속한 반의 학급 데이터표(진행률·필터·CSV/XLSX 내려받기)가 자동으로 들어갑니다.
+                        측정값 입력은 학생 화면의 [데이터 입력·보기]에서 합니다.
+                      </p>
+                    )}
+
+                    {!isAutoSection(s) && <div className="flex flex-wrap items-center gap-4">
                       <label className="flex items-center gap-1.5 text-xs text-gray-600">
                         <input type="checkbox" checked={s.required} onChange={e => setSection(idx, { required: e.target.checked })} />
                         필수 항목
