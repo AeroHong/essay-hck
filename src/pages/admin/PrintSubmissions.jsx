@@ -1,14 +1,15 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../App.jsx'
-import { getAssignment, getAssignmentClassrooms, subscribeSubmissions } from '../../services/essay.js'
-import { getTemplate } from '../../services/reportTemplates.js'
+import { getAssignment, getAssignmentClassrooms, getPassage, subscribeSubmissions } from '../../services/essay.js'
+import { getTemplate, TEMPLATE_KIND_QUESTION_SET } from '../../services/reportTemplates.js'
 import { subscribeExperimentResults } from '../../services/experiments.js'
 import ExperimentReport from '../../components/experiment/ExperimentReport.jsx'
 import SketchCanvas, { PromptInk } from '../../components/sketch/SketchCanvas.jsx'
 import { PROMPT_BOX_CLASS, GROUP_BOX_CLASS } from '../../components/sketch/promptBoxes.js'
 import { ANSWER_HTML_CLASS } from '../../components/feedback/AnnotatedAnswer.jsx'
 import { sanitizeAnswerHtml, sanitizePassageHtml } from '../../utils/sanitizeHtml.js'
+import { linkifyText } from '../../utils/linkifyText.js'
 import { renderMathInElement } from '../../utils/mathExpression.js'
 import { hasSketch } from '../../utils/sketch.js'
 import { groupMap } from '../../utils/questionTree.js'
@@ -29,12 +30,15 @@ export default function PrintSubmissions() {
   const { user } = useAuth()
   const [assignment, setAssignment] = useState(null)
   const [template, setTemplate] = useState(null)
+  const [passage, setPassage] = useState(null)
   const [submissions, setSubmissions] = useState(null)
   const [experimentResults, setExperimentResults] = useState({})
   const [error, setError] = useState('')
   const [includePrompts, setIncludePrompts] = useState(false)
   const [includeScore, setIncludeScore] = useState(false)
   const [includeDrafts, setIncludeDrafts] = useState(true)
+  const [includeDescription, setIncludeDescription] = useState(false)
+  const [includePassage, setIncludePassage] = useState(false)
   const rootRef = useRef(null)
   const autoPrintedRef = useRef(false)
 
@@ -54,6 +58,8 @@ export default function PrintSubmissions() {
       setAssignment(a)
       const usesSections = a.responseType === 'structured' || a.responseType === 'essay_calculator'
       if (usesSections && a.templateId) setTemplate(await getTemplate(a.templateId))
+      // 지문은 '지문 포함'을 켤 때만 보이지만, 켜는 순간 기다리지 않게 미리 받아 둔다. 실패해도 인쇄는 된다.
+      if (a.passageId) getPassage(a.passageId).then(p => { if (!cancelled) setPassage(p) }).catch(err => console.warn('인쇄용 지문 조회 실패:', err))
       unsub = subscribeSubmissions(assignmentId, setSubmissions, user.uid)
     }).catch(err => {
       console.error('인쇄용 배정 조회 실패:', err)
@@ -98,7 +104,7 @@ export default function PrintSubmissions() {
 
   useLayoutEffect(() => {
     if (ready && rootRef.current) renderMathInElement(rootRef.current)
-  }, [ready, entries, includePrompts])
+  }, [ready, entries, includePrompts, includeDescription, includePassage])
 
   useEffect(() => {
     document.title = assignment ? `${assignment.title || '결과물'} — 인쇄` : '결과물 인쇄'
@@ -127,6 +133,15 @@ export default function PrintSubmissions() {
       pending.forEach(img => { img.removeEventListener('load', onOne); img.removeEventListener('error', onOne) })
     }
   }, [autoPrint, ready, entries])
+
+  // 양식 설명(보고서 양식) / 공통 안내(문항 세트) — 학생 화면 상단에 보이던 그 내용. 서식 HTML이 있으면 그쪽을 쓴다.
+  const descriptionHtml = useMemo(() => {
+    if (!usesSections || !template) return ''
+    if (template.descriptionHtml) return sanitizePassageHtml(template.descriptionHtml)
+    return template.description?.trim() ? linkifyText(template.description) : ''
+  }, [usesSections, template])
+  const descriptionIsRich = Boolean(template?.descriptionHtml)
+  const descriptionLabel = template?.kind === TEMPLATE_KIND_QUESTION_SET ? '공통 안내' : '양식 설명'
 
   const totalMax = (template?.sections || []).reduce((sum, s) => sum + (s.maxScore || 0), 0)
 
@@ -185,6 +200,18 @@ export default function PrintSubmissions() {
               문항 내용 포함
             </label>
           )}
+          {descriptionHtml && (
+            <label className="flex items-center gap-1.5 text-xs text-gray-600">
+              <input type="checkbox" checked={includeDescription} onChange={e => setIncludeDescription(e.target.checked)} />
+              {descriptionLabel} 포함
+            </label>
+          )}
+          {passage && (
+            <label className="flex items-center gap-1.5 text-xs text-gray-600">
+              <input type="checkbox" checked={includePassage} onChange={e => setIncludePassage(e.target.checked)} />
+              지문 포함
+            </label>
+          )}
           {isGradable && (
             <label className="flex items-center gap-1.5 text-xs text-gray-600">
               <input type="checkbox" checked={includeScore} onChange={e => setIncludeScore(e.target.checked)} />
@@ -219,6 +246,9 @@ export default function PrintSubmissions() {
             template={template}
             usesSections={usesSections}
             includePrompts={includePrompts}
+            passage={includePassage ? passage : null}
+            descriptionHtml={includeDescription ? descriptionHtml : ''}
+            descriptionIsRich={descriptionIsRich}
             includeScore={includeScore && isGradable}
             totalMax={totalMax}
             experimentResult={experimentResults[entry.sub.studentUid]}
@@ -236,7 +266,7 @@ function formatDateTime(ts) {
 }
 
 /** 학생 한 명분 — 머리글(thead, 매 장 반복) + 답안 본문. */
-function PrintSheet({ entry, pageName, assignment, template, usesSections, includePrompts, includeScore, totalMax, experimentResult }) {
+function PrintSheet({ entry, pageName, assignment, template, usesSections, includePrompts, passage, descriptionHtml, descriptionIsRich, includeScore, totalMax, experimentResult }) {
   const { sub, studentNo, name, className } = entry
   const submittedLabel = sub.status === 'submitted'
     ? `제출 ${formatDateTime(sub.submittedAt)}`
@@ -282,6 +312,13 @@ function PrintSheet({ entry, pageName, assignment, template, usesSections, inclu
         <tbody>
           <tr>
             <td className="align-top">
+              {passage && <PassageBlock passage={passage} />}
+              {descriptionHtml && (
+                <div
+                  className={`${descriptionIsRich ? 'passage-rich' : 'whitespace-pre-wrap'} mb-5 rounded-lg border border-gray-300 p-3 text-sm leading-relaxed text-gray-800`}
+                  dangerouslySetInnerHTML={{ __html: descriptionHtml }}
+                />
+              )}
               {usesSections
                 ? <SectionsBody template={template} sub={sub} includePrompts={includePrompts} includeScore={includeScore} experimentResult={experimentResult} />
                 : <AnswerHtml html={sub.text} />}
@@ -289,6 +326,26 @@ function PrintSheet({ entry, pageName, assignment, template, usesSections, inclu
           </tr>
         </tbody>
       </table>
+    </div>
+  )
+}
+
+/** 지문 — 학생 화면 옆 칸(PassageViewer)과 같은 내용. 영상은 인쇄할 수 없어 주소만 남긴다. */
+function PassageBlock({ passage }) {
+  return (
+    <div className="mb-5 rounded-lg border border-gray-300 p-3">
+      {passage.title && <p className="mb-2 text-sm font-bold text-gray-900">{passage.title}</p>}
+      {passage.videoUrl && <p className="mb-2 break-all text-xs text-gray-500">영상 자료: {passage.videoUrl}</p>}
+      {passage.bodyHtml ? (
+        <div className="passage-rich text-sm leading-relaxed text-gray-800" dangerouslySetInnerHTML={{ __html: sanitizePassageHtml(passage.bodyHtml) }} />
+      ) : (
+        <>
+          {(passage.imageUrls || []).map((url, i) => (
+            <img key={i} src={url} alt="" className="print-avoid-break mb-3 max-w-full rounded border border-gray-200" />
+          ))}
+          {passage.bodyText && <div className="whitespace-pre-wrap text-sm leading-relaxed text-gray-800">{passage.bodyText}</div>}
+        </>
+      )}
     </div>
   )
 }
