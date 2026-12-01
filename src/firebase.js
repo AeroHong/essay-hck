@@ -1,7 +1,7 @@
 // physlab과 동일한 Firebase 프로젝트를 공유한다(Firestore의 users 컬렉션, 로그인 계정을 그대로 재사용하기 위함).
 import { initializeApp } from 'firebase/app'
-import { getAuth, GoogleAuthProvider } from 'firebase/auth'
-import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore'
+import { getAuth, GoogleAuthProvider, connectAuthEmulator, signInWithCredential } from 'firebase/auth'
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, memoryLocalCache, connectFirestoreEmulator } from 'firebase/firestore'
 import { getStorage } from 'firebase/storage'
 import { getDatabase } from 'firebase/database'
 
@@ -24,6 +24,15 @@ const firebaseConfig = {
   databaseURL: import.meta.env.VITE_FIREBASE_DATABASE_URL || undefined
 }
 
+// 개발용 에뮬레이터 모드 — `npm run dev:emu`(VITE_USE_EMULATORS=1)일 때만. 운영 빌드(vite build)에서는
+// import.meta.env.DEV가 false라 절대 켜지지 않는다. 가짜 프로젝트(demo-essay)라 실제 데이터에 닿지 않는다.
+const USE_EMULATORS = import.meta.env.DEV && import.meta.env.VITE_USE_EMULATORS === '1'
+if (USE_EMULATORS) {
+  firebaseConfig.projectId = 'demo-essay'
+  firebaseConfig.authDomain = 'localhost'
+  firebaseConfig.databaseURL = undefined
+}
+
 const app = initializeApp(firebaseConfig)
 
 export const auth = getAuth(app)
@@ -32,8 +41,16 @@ export const auth = getAuth(app)
 // 같은 계정으로 자동 재전송되며, 그사이 불러오기(getDoc)에도 로컬 변경분이 반영된다.
 // 여러 탭을 동시에 열어도 동작하도록 multi-tab 관리자를 쓴다(학생 기기는 모두 개인 기기).
 export const db = initializeFirestore(app, {
-  localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() })
+  localCache: USE_EMULATORS ? memoryLocalCache() : persistentLocalCache({ tabManager: persistentMultipleTabManager() })
 })
+if (USE_EMULATORS) {
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true })
+  connectFirestoreEmulator(db, '127.0.0.1', 8080)
+  // 자동 시험용: 에뮬레이터는 서명 없는 가짜 구글 토큰을 받아 준다.
+  window.__emuSignIn = (email, name) => signInWithCredential(auth, GoogleAuthProvider.credential(JSON.stringify({
+    sub: email, email, email_verified: true, name
+  })))
+}
 export const storage = getStorage(app)
 export const googleProvider = new GoogleAuthProvider()
 // databaseURL이 아직 설정되지 않은 환경(RTDB 미생성)에서는 getDatabase()가 즉시 던지므로,
