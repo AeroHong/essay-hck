@@ -8,8 +8,40 @@ function makeSectionId() {
   return `sec_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`
 }
 
-function emptySection() {
-  return { id: makeSectionId(), type: 'text', groupLabel: '', heading: '', guidance: '', required: true, wordLimitGuide: null, maxScore: null }
+// 편집기 전용 그룹 키(_g) — 저장 데이터는 예전처럼 섹션마다 groupLabel만 갖고, 학생 화면·인쇄는 '연속된 같은
+// groupLabel'을 한 묶음으로 보여준다. 편집기에서 라벨을 글자 단위로 고치는 동안 옆 그룹과 라벨이 잠깐 같아져
+// (예: 둘 다 빈칸) 묶음이 합쳐져 버리지 않도록, 편집 중 묶음은 라벨이 아니라 이 키로 판단한다. 저장할 때 뺀다.
+let groupSeq = 0
+function makeGroupKey() {
+  groupSeq += 1
+  return `g${groupSeq}`
+}
+
+function emptySection(groupKey = makeGroupKey(), groupLabel = '') {
+  return { id: makeSectionId(), _g: groupKey, type: 'text', groupLabel, heading: '', guidance: '', required: true, wordLimitGuide: null, maxScore: null }
+}
+
+/** 불러온 섹션에 그룹 키를 붙인다 — 연속해서 groupLabel이 같으면 같은 묶음(학생 화면과 같은 규칙, 빈 라벨은 각자 따로). */
+function withGroupKeys(sections) {
+  let prevLabel = null
+  let key = null
+  return sections.map(sec => {
+    const label = (sec.groupLabel || '').trim()
+    if (key === null || !label || label !== prevLabel) key = makeGroupKey()
+    prevLabel = label
+    return { ...sec, groupLabel: sec.groupLabel || '', _g: key }
+  })
+}
+
+/** 섹션 배열 → 연속된 같은 _g 묶음 목록 [{ key, label, items: [{ sec, idx }] }] */
+function toGroups(sections) {
+  const groups = []
+  sections.forEach((sec, idx) => {
+    const last = groups[groups.length - 1]
+    if (last && last.key === sec._g) last.items.push({ sec, idx })
+    else groups.push({ key: sec._g, label: sec.groupLabel, items: [{ sec, idx }] })
+  })
+  return groups
 }
 
 const emptyForm = { title: '', description: '', sections: [emptySection()] }
@@ -40,7 +72,7 @@ export default function TemplateEditor() {
         navigate(`/admin/question-sets/${templateId}/edit`, { replace: true })
         return
       }
-      if (t) setForm({ ...emptyForm, ...t, sections: t.sections?.length ? t.sections : [emptySection()] })
+      if (t) setForm({ ...emptyForm, ...t, sections: t.sections?.length ? withGroupKeys(t.sections) : [emptySection()] })
       setLoading(false)
     })
   }, [isEdit, templateId, user, navigate])
@@ -56,28 +88,67 @@ export default function TemplateEditor() {
     }))
   }
 
-  function addSection() {
+  /** 그룹 라벨은 그룹 위에서 한 번만 입력 — 묶인 응답 전체에 똑같이 들어간다. */
+  function setGroupLabel(groupKey, groupLabel) {
+    setForm(prev => ({
+      ...prev,
+      sections: prev.sections.map(s => s._g === groupKey ? { ...s, groupLabel } : s)
+    }))
+  }
+
+  function addGroup() {
     setForm(prev => ({ ...prev, sections: [...prev.sections, emptySection()] }))
+  }
+
+  /** 그룹 맨 끝에 응답 칸 하나 — 그룹 라벨은 자동으로 같게 */
+  function addToGroup(groupKey) {
+    setForm(prev => {
+      const lastIdx = prev.sections.map(s => s._g).lastIndexOf(groupKey)
+      if (lastIdx < 0) return prev
+      const next = [...prev.sections]
+      next.splice(lastIdx + 1, 0, emptySection(groupKey, prev.sections[lastIdx].groupLabel))
+      return { ...prev, sections: next }
+    })
   }
 
   function removeSection(idx) {
     setForm(prev => ({ ...prev, sections: prev.sections.filter((_, i) => i !== idx) }))
   }
 
+  function removeGroup(groupKey) {
+    const items = form.sections.filter(s => s._g === groupKey)
+    const hasContent = items.some(s => s.heading.trim() || s.guidance.trim() || s.type === 'experiment')
+    if (hasContent && !window.confirm(`이 그룹의 응답 ${items.length}개를 모두 삭제할까요?`)) return
+    setForm(prev => ({ ...prev, sections: prev.sections.filter(s => s._g !== groupKey) }))
+  }
+
+  /** 같은 그룹 안에서만 위아래로 옮긴다(그룹을 넘나들면 라벨이 섞인다). */
   function moveSection(idx, dir) {
     setForm(prev => {
       const next = [...prev.sections]
       const target = idx + dir
-      if (target < 0 || target >= next.length) return prev
+      if (target < 0 || target >= next.length || next[target]._g !== next[idx]._g) return prev
       ;[next[idx], next[target]] = [next[target], next[idx]]
       return { ...prev, sections: next }
+    })
+  }
+
+  /** 그룹 통째로 위아래 그룹과 자리를 바꾼다. */
+  function moveGroup(groupKey, dir) {
+    setForm(prev => {
+      const groups = toGroups(prev.sections)
+      const gi = groups.findIndex(g => g.key === groupKey)
+      const target = gi + dir
+      if (gi < 0 || target < 0 || target >= groups.length) return prev
+      ;[groups[gi], groups[target]] = [groups[target], groups[gi]]
+      return { ...prev, sections: groups.flatMap(g => g.items.map(it => it.sec)) }
     })
   }
 
   async function handleSave() {
     if (!form.title.trim()) { alert('양식 제목을 입력해주세요.'); return }
     const sections = form.sections
-      .filter(s => s.heading.trim() || s.groupLabel.trim())
+      .filter(s => s.heading.trim() || s.groupLabel.trim() || s.type === 'experiment')
       .map(s => ({
         id: s.id,
         // 'experiment': 학생이 Motion Tracker에서 제출한 실험 결과가 자동으로 들어가는 섹션 (입력란 없음)
@@ -129,6 +200,7 @@ export default function TemplateEditor() {
 
   const inputClass = 'w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300'
   const labelClass = 'block text-xs font-bold text-gray-600 mb-1.5'
+  const groups = toGroups(form.sections)
 
   return (
     <div className="min-h-screen bg-canvas flex flex-col">
@@ -149,89 +221,107 @@ export default function TemplateEditor() {
         </div>
 
         <div>
-          <div className="flex items-center justify-between mb-2">
-            <label className={labelClass}>섹션 (학생이 채울 항목들, 순서대로 표시됩니다)</label>
-          </div>
-          <div className="space-y-3">
-            {form.sections.map((s, idx) => (
-              <div key={s.id} className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-gray-400">섹션 {idx + 1}</span>
-                  <div className="flex items-center gap-1">
-                    <button onClick={() => moveSection(idx, -1)} disabled={idx === 0} className="text-gray-300 hover:text-indigo-600 disabled:opacity-30 disabled:hover:text-gray-300 px-1.5">▲</button>
-                    <button onClick={() => moveSection(idx, 1)} disabled={idx === form.sections.length - 1} className="text-gray-300 hover:text-indigo-600 disabled:opacity-30 disabled:hover:text-gray-300 px-1.5">▼</button>
-                    <button onClick={() => removeSection(idx)} className="text-gray-300 hover:text-red-500 px-1.5">✕</button>
+          <label className={labelClass}>섹션 (학생이 채울 항목들, 순서대로 표시됩니다)</label>
+          <p className="mb-2 text-xs text-gray-400">
+            그룹 하나가 큰 제목(예: "Ⅲ. 분석")이고, 그 안의 응답마다 소제목과 입력칸이 하나씩 생깁니다.
+          </p>
+          <div className="space-y-4">
+            {groups.map((g, gi) => (
+              <div key={g.key} className="rounded-2xl border-2 border-indigo-100 bg-indigo-50/40 p-3 space-y-3">
+                <div className="flex items-center gap-2">
+                  <span className="flex-shrink-0 text-xs font-bold text-indigo-400">그룹 {gi + 1}</span>
+                  <input
+                    className={`${inputClass} bg-white font-semibold`}
+                    value={g.label}
+                    onChange={e => setGroupLabel(g.key, e.target.value)}
+                    placeholder="그룹 라벨 (선택, 예: Ⅲ. 분석 — 비우면 큰 제목 없이 표시)"
+                  />
+                  <div className="flex flex-shrink-0 items-center gap-0.5">
+                    <button onClick={() => moveGroup(g.key, -1)} disabled={gi === 0} title="그룹을 위로" className="text-indigo-300 hover:text-indigo-600 disabled:opacity-30 disabled:hover:text-indigo-300 px-1.5">▲</button>
+                    <button onClick={() => moveGroup(g.key, 1)} disabled={gi === groups.length - 1} title="그룹을 아래로" className="text-indigo-300 hover:text-indigo-600 disabled:opacity-30 disabled:hover:text-indigo-300 px-1.5">▼</button>
+                    <button onClick={() => removeGroup(g.key)} title="그룹 삭제" className="text-indigo-300 hover:text-red-500 px-1.5">✕</button>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs text-gray-400">섹션 종류</span>
-                  {[['text', '✍ 서술 입력'], ['experiment', '🎥 실험 결과 (자동 삽입)']].map(([value, label]) => (
-                    <button
-                      key={value}
-                      type="button"
-                      onClick={() => setSection(idx, { type: value })}
-                      className={`rounded-full border px-3 py-1 text-xs font-medium ${
-                        (s.type || 'text') === value ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-gray-200 text-gray-500 hover:bg-gray-50'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-                {s.type === 'experiment' && (
-                  <p className="rounded-lg bg-indigo-50 px-3 py-2 text-xs text-indigo-700">
-                    학생이 Motion Tracker에서 "과제에 결과 제출"을 하면 이 자리에 실험 보고서(궤적·그래프·회귀·데이터표, 학생이 정한 배치 그대로)가 자동으로 들어갑니다.
-                    배정에서 "🎥 실험 연결"을 켜야 동작합니다.
-                  </p>
-                )}
+                {g.items.map(({ sec: s, idx }, ii) => (
+                  <div key={s.id} className="bg-white rounded-2xl border border-gray-200 p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-gray-400">응답 {ii + 1}</span>
+                      <div className="flex items-center gap-1">
+                        <button onClick={() => moveSection(idx, -1)} disabled={ii === 0} title="위로" className="text-gray-300 hover:text-indigo-600 disabled:opacity-30 disabled:hover:text-gray-300 px-1.5">▲</button>
+                        <button onClick={() => moveSection(idx, 1)} disabled={ii === g.items.length - 1} title="아래로" className="text-gray-300 hover:text-indigo-600 disabled:opacity-30 disabled:hover:text-gray-300 px-1.5">▼</button>
+                        <button onClick={() => removeSection(idx)} title="응답 삭제" className="text-gray-300 hover:text-red-500 px-1.5">✕</button>
+                      </div>
+                    </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs text-gray-400 mb-1">그룹 라벨 (선택, 예: "Ⅰ. 탐구 주제" — 연속되면 화면에서 묶여 보입니다)</label>
-                    <input className={inputClass} value={s.groupLabel} onChange={e => setSection(idx, { groupLabel: e.target.value })} placeholder="Ⅰ. 탐구 주제" />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-gray-400 mb-1">소제목 (이 섹션 자체가 입력란이면 비워도 됩니다)</label>
-                    <input className={inputClass} value={s.heading} onChange={e => setSection(idx, { heading: e.target.value })} placeholder="탐구 제목" />
-                  </div>
-                </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-gray-400">응답 종류</span>
+                      {[['text', '✍ 서술 입력'], ['experiment', '🎥 실험 결과 (자동 삽입)']].map(([value, label]) => (
+                        <button
+                          key={value}
+                          type="button"
+                          onClick={() => setSection(idx, { type: value })}
+                          className={`rounded-full border px-3 py-1 text-xs font-medium ${
+                            (s.type || 'text') === value ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-gray-200 text-gray-500 hover:bg-gray-50'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    {s.type === 'experiment' && (
+                      <p className="rounded-lg bg-indigo-50 px-3 py-2 text-xs text-indigo-700">
+                        학생이 Motion Tracker에서 "과제에 결과 제출"을 하면 이 자리에 실험 보고서(궤적·그래프·회귀·데이터표, 학생이 정한 배치 그대로)가 자동으로 들어갑니다.
+                        배정에서 "🎥 실험 연결"을 켜야 동작합니다.
+                      </p>
+                    )}
 
-                <div>
-                  <label className="block text-xs text-gray-400 mb-1">안내 문구 (학생에게 보여줄 설명)</label>
-                  <textarea className={`${inputClass} resize-none`} rows={2} value={s.guidance} onChange={e => setSection(idx, { guidance: e.target.value })} placeholder="예: 내가 탐구하고 싶은 주제를 한 문장으로 표현한다." />
-                </div>
+                    <div>
+                      <label className="block text-xs text-gray-400 mb-1">소제목 (선택 — 비우면 그룹 라벨 아래 입력칸만 보입니다)</label>
+                      <input className={inputClass} value={s.heading} onChange={e => setSection(idx, { heading: e.target.value })} placeholder="예: 수평 방향 운동" />
+                    </div>
 
-                {s.type !== 'experiment' && <div className="flex flex-wrap items-center gap-4">
-                  <label className="flex items-center gap-1.5 text-xs text-gray-600">
-                    <input type="checkbox" checked={s.required} onChange={e => setSection(idx, { required: e.target.checked })} />
-                    필수 항목
-                  </label>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs text-gray-400">분량 가이드(자, 선택)</span>
-                    <input
-                      type="number"
-                      className={`${inputClass} w-24`}
-                      value={s.wordLimitGuide ?? ''}
-                      onChange={e => setSection(idx, { wordLimitGuide: e.target.value })}
-                      placeholder="예: 200"
-                    />
+                    <div>
+                      <label className="block text-xs text-gray-400 mb-1">안내 문구 (학생에게 보여줄 설명)</label>
+                      <textarea className={`${inputClass} resize-none`} rows={2} value={s.guidance} onChange={e => setSection(idx, { guidance: e.target.value })} placeholder="예: 내가 탐구하고 싶은 주제를 한 문장으로 표현한다." />
+                    </div>
+
+                    {s.type !== 'experiment' && <div className="flex flex-wrap items-center gap-4">
+                      <label className="flex items-center gap-1.5 text-xs text-gray-600">
+                        <input type="checkbox" checked={s.required} onChange={e => setSection(idx, { required: e.target.checked })} />
+                        필수 항목
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs text-gray-400">분량 가이드(자, 선택)</span>
+                        <input
+                          type="number"
+                          className={`${inputClass} w-24`}
+                          value={s.wordLimitGuide ?? ''}
+                          onChange={e => setSection(idx, { wordLimitGuide: e.target.value })}
+                          placeholder="예: 200"
+                        />
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs text-gray-400">배점(선택, "서술형 평가-문항" 채점에 사용)</span>
+                        <input
+                          type="number"
+                          className={`${inputClass} w-20`}
+                          value={s.maxScore ?? ''}
+                          onChange={e => setSection(idx, { maxScore: e.target.value })}
+                          placeholder="예: 10"
+                        />
+                      </div>
+                    </div>}
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs text-gray-400">배점(선택, "서술형 평가-문항" 채점에 사용)</span>
-                    <input
-                      type="number"
-                      className={`${inputClass} w-20`}
-                      value={s.maxScore ?? ''}
-                      onChange={e => setSection(idx, { maxScore: e.target.value })}
-                      placeholder="예: 10"
-                    />
-                  </div>
-                </div>}
+                ))}
+
+                <button onClick={() => addToGroup(g.key)} className="w-full rounded-xl border border-dashed border-indigo-200 py-2 text-xs font-medium text-indigo-500 hover:bg-white hover:text-indigo-700">
+                  + 이 그룹에 응답 추가
+                </button>
               </div>
             ))}
           </div>
-          <button onClick={addSection} className="mt-3 text-xs text-indigo-600 hover:text-indigo-800 font-medium">+ 섹션 추가</button>
+          <button onClick={addGroup} className="mt-3 text-xs text-indigo-600 hover:text-indigo-800 font-medium">+ 새 그룹 추가</button>
         </div>
 
         <div className="flex gap-2 pt-2">
