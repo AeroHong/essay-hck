@@ -784,7 +784,7 @@ export default function AssignmentDashboard() {
           {roster && absenceMeaningful && (
             <span className={`text-xs ${filteredAbsent.length > 0 ? 'font-medium text-orange-600' : 'text-gray-400'}`}>미참여 {filteredAbsent.length}명</span>
           )}
-          {assignment.dataCollection?.design && (
+          {assignment?.dataCollection?.design && (
             <button
               onClick={() => navigate(`/admin/assignments/${assignmentId}/data`)}
               className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-emerald-700"
