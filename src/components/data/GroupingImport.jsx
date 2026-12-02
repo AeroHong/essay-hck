@@ -1,10 +1,10 @@
 import React, { useMemo, useState } from 'react'
-import { textToRows, parseRosterRows, snakeGroups, memberKey, regroupMembers } from '../../utils/dataCollection.js'
+import { textToRows, parseRosterRows, snakeGroups, memberKey, regroupMembers, guessGrade, teamScoreStats } from '../../utils/dataCollection.js'
 import { readSpreadsheetFile } from '../../utils/spreadsheetFile.js'
 
 /**
  * 모둠 편성 — 엑셀에서 복사해 붙여 넣거나 파일(.xlsx/.csv)을 고른다.
- * 파일에 모둠 열이 있으면 그대로, 점수 열이 있으면 성적 순 뱀 순서, 둘 다 없으면 학번 순으로 차례대로 나눈다.
+ * 파일에 모둠 열이 있으면 그대로, 점수 열이 있으면 성적 고르게 섞기(지그재그: 1→N, N→1 …), 둘 다 없으면 학번 순으로 차례대로 나눈다.
  * 점수는 이 화면(브라우저)에서 편성 계산에만 쓰고 onSave로는 모둠 번호만 넘긴다.
  *
  * 두 가지 방식:
@@ -21,8 +21,11 @@ export default function GroupingImport({ teamCount, members = {}, onSave, onClos
   const [mode, setMode] = useState('auto')
   const [clsFilter, setClsFilter] = useState('')
   const [saving, setSaving] = useState(false)
+  // NEIS '반/번호'를 학번으로 바꿀 학년 — 명단 학번에서 짐작해 채워 둔다
+  const [grade, setGrade] = useState(() => guessGrade(members))
 
-  const students = useMemo(() => parseRosterRows(fileRows || textToRows(text)), [text, fileRows])
+  const students = useMemo(() => parseRosterRows(fileRows || textToRows(text), { grade }), [text, fileRows, grade])
+  const hasClassNo = students.some(s => s.classNo)
   const classValues = useMemo(() => [...new Set(students.map(s => s.cls).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko', { numeric: true })), [students])
   const picked = clsFilter ? students.filter(s => s.cls === clsFilter) : students
   const hasTeam = picked.some(s => s.team)
@@ -34,7 +37,7 @@ export default function GroupingImport({ teamCount, members = {}, onSave, onClos
     if (matchMode) {
       const r = regroupMembers(members, picked, teamCount, effectiveMode)
       return {
-        result: Object.entries(r.teams).map(([key, team]) => ({ key, no: members[key].no, name: members[key].name, team })),
+        result: Object.entries(r.teams).map(([key, team]) => ({ key, no: members[key].no, name: members[key].name, team, score: r.scores[key] ?? null })),
         unmatchedRows: r.unmatchedRows
       }
     }
@@ -48,8 +51,13 @@ export default function GroupingImport({ teamCount, members = {}, onSave, onClos
       const sorted = [...picked].sort((a, b) => (a.no || '').localeCompare(b.no || '', 'ko', { numeric: true }))
       list = snakeGroups(sorted.map(s => ({ ...s, score: null })), teamCount)
     }
-    return { result: list.map(s => ({ key: memberKey(s), ...s })), unmatchedRows: [] }
+    // 점수는 미리보기의 모둠 평균에만 쓴다(저장할 때는 빠짐)
+    const scoreOf = Object.fromEntries(picked.map(s => [memberKey(s), s.score]))
+    return { result: list.map(s => ({ key: memberKey(s), ...s, score: scoreOf[memberKey(s)] ?? null })), unmatchedRows: [] }
   }, [matchMode, members, picked, effectiveMode, teamCount])
+
+  const scoreStats = useMemo(() => teamScoreStats(result, teamCount), [result, teamCount])
+  const showAverages = scoreStats.stats.some(t => t.n > 0)
 
   const byTeam = useMemo(() => {
     const m = Array.from({ length: teamCount }, () => [])
@@ -148,23 +156,44 @@ export default function GroupingImport({ teamCount, members = {}, onSave, onClos
                   만 쓰기
                 </label>
               )}
+              {hasClassNo && (
+                <label className="flex items-center gap-1 text-gray-600" title="NEIS의 반/번호(예: 1/16)를 학번(예: 20116)으로 바꿉니다. 비우면 이름으로 맞춰요.">
+                  학년
+                  <select value={grade} onChange={e => setGrade(e.target.value)} className="rounded border border-gray-200 px-1.5 py-1">
+                    <option value="">모름(이름으로 맞추기)</option>
+                    {['1', '2', '3'].map(g => <option key={g} value={g}>{g}학년</option>)}
+                  </select>
+                  <span className="text-gray-400">반/번호 → 학번</span>
+                </label>
+              )}
               <label className="flex items-center gap-1 text-gray-600">
                 편성 방법
                 <select value={mode} onChange={e => setMode(e.target.value)} className="rounded border border-gray-200 px-1.5 py-1">
-                  <option value="auto">자동 ({hasTeam ? '파일의 모둠대로' : hasScore ? '성적 순 뱀 순서' : '학번 순 차례대로'})</option>
+                  <option value="auto">자동 ({hasTeam ? '파일의 모둠대로' : hasScore ? '성적 고르게 섞기' : '학번 순 차례대로'})</option>
                   {hasTeam && <option value="file">파일의 모둠 번호대로</option>}
-                  {hasScore && <option value="score">성적 순 뱀 순서 (1→{teamCount}, {teamCount}→1 …)</option>}
+                  {hasScore && <option value="score">성적 고르게 섞기 (지그재그: 1→{teamCount}모둠, {teamCount}→1모둠 …)</option>}
                   <option value="order">학번 순 차례대로</option>
                 </select>
               </label>
             </div>
 
+            {showAverages && scoreStats.spread !== null && (
+              <p className="text-xs text-gray-600">
+                모둠 평균 차이(가장 높은 모둠 − 가장 낮은 모둠): <b>{scoreStats.spread.toFixed(1)}점</b>
+                <span className="text-gray-400"> · 점수는 이 화면에서만 보이고 저장하지 않아요</span>
+              </p>
+            )}
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {byTeam.teams.map((list, i) => (
                 <div key={i} className="rounded-lg border border-gray-200 p-2">
-                  <p className="mb-1 text-xs font-bold text-indigo-700">{i + 1}모둠 · {list.length}명</p>
+                  <p className="mb-1 flex items-baseline justify-between text-xs font-bold text-indigo-700">
+                    <span>{i + 1}모둠 · {list.length}명</span>
+                    {showAverages && scoreStats.stats[i].avg !== null && (
+                      <span className="font-normal text-gray-500" title={`점수 있는 ${scoreStats.stats[i].n}명의 평균`}>평균 {scoreStats.stats[i].avg.toFixed(1)}</span>
+                    )}
+                  </p>
                   <ul className="space-y-0.5 text-xs text-gray-700">
-                    {list.map(s => <li key={s.key}>{s.no} {s.name}</li>)}
+                    {list.map(s => <li key={s.key}>{s.no || s.classNo} {s.name}</li>)}
                   </ul>
                 </div>
               ))}
@@ -174,7 +203,7 @@ export default function GroupingImport({ teamCount, members = {}, onSave, onClos
             )}
             {unmatchedRows.length > 0 && (
               <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                명단에서 찾지 못한 표의 행 {unmatchedRows.length}개(이 반이 아니거나 이름·학번이 달라요): {unmatchedRows.slice(0, 12).map(r => `${r.no} ${r.name}`.trim()).join(', ')}{unmatchedRows.length > 12 ? ' …' : ''}
+                명단에서 찾지 못한 표의 행 {unmatchedRows.length}개(이 반이 아니거나 이름·학번이 달라요): {unmatchedRows.slice(0, 12).map(r => `${r.no || r.classNo} ${r.name}`.trim()).join(', ')}{unmatchedRows.length > 12 ? ' …' : ''}
               </p>
             )}
             <p className="text-[11px] text-gray-400">저장한 뒤에도 학생마다 모둠을 바꾸거나 끌어서 옮길 수 있어요.</p>

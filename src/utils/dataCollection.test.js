@@ -3,7 +3,7 @@ import {
   DESIGN_PRESETS, cloneDesign, validateDesign, teamAssignments, planRows, planRowCount,
   parseFormula, evalFormula, rowValues, parseMeasureInput, textToRows, parseRosterRows,
   snakeGroups, findMember, buildExportTable, tableToCsv, formatCond, designOverviewText,
-  mergeRosterMembers, regroupMembers
+  mergeRosterMembers, regroupMembers, guessGrade, teamScoreStats
 } from './dataCollection.js'
 
 const pendulum = () => cloneDesign(DESIGN_PRESETS.pendulum.design)
@@ -121,8 +121,8 @@ describe('모둠 편성', () => {
   it('머리글 있는 엑셀 복사본을 읽는다', () => {
     const rows = textToRows('반\t학번\t이름\t중간고사\n1\t10101\t김가\t88\n1\t10102\t이나\t\n')
     expect(parseRosterRows(rows)).toEqual([
-      { no: '10101', name: '김가', cls: '1', score: 88, team: null },
-      { no: '10102', name: '이나', cls: '1', score: null, team: null }
+      { no: '10101', name: '김가', cls: '1', classNo: '', score: 88, team: null },
+      { no: '10102', name: '이나', cls: '1', classNo: '', score: null, team: null }
     ])
   })
 
@@ -239,5 +239,56 @@ describe('Classroom 명단 연동', () => {
     expect('h:z' in teams).toBe(false)
     const byOrder = regroupMembers(members, [], 2, 'order').teams
     expect(byOrder).toEqual({ 'h:a': 1, 'h:b': 2, 'h:c': 1, 'h:d': 2 })
+  })
+})
+
+describe('NEIS 반/번호 형식', () => {
+  it('"1/16        양건우" (공백 여러 칸, 한 줄) — 학년을 주면 학번으로', () => {
+    const rows = textToRows('반/번호        성명        중간고사\n1/16        양건우        87\n1/3        김하늘        92\n')
+    expect(rows[1]).toEqual(['1/16', '양건우', '87'])
+    expect(parseRosterRows(rows, { grade: 2 })).toEqual([
+      { no: '20116', name: '양건우', cls: '1', classNo: '1/16', score: 87, team: null },
+      { no: '20103', name: '김하늘', cls: '1', classNo: '1/3', score: 92, team: null }
+    ])
+  })
+
+  it('학년이 없으면 학번은 비우고 반/번호만 — 이름으로 맞추게', () => {
+    const r = parseRosterRows(textToRows('1/16        양건우\n1/17        오세린'))
+    expect(r[0]).toMatchObject({ no: '', name: '양건우', classNo: '1/16', cls: '1' })
+  })
+
+  it('엑셀에서 복사해 "1/16  양건우"가 한 칸에 있어도', () => {
+    const r = parseRosterRows(textToRows('번호\t점수\n1/16        양건우\t70'), { grade: 3 })
+    expect(r[0]).toMatchObject({ no: '30116', name: '양건우', score: 70 })
+  })
+
+  it('명단에서 학년 짐작', () => {
+    expect(guessGrade({ a: { no: '20101' }, b: { no: '20102' }, c: { no: '10101' }, d: { no: '' } })).toBe('2')
+    expect(guessGrade({})).toBe('')
+  })
+
+  it('반/번호 → 학번으로 Classroom 명단과 맞추기', () => {
+    const members = { 'h:a': { no: '20116', name: '양건우' }, 'h:b': { no: '20103', name: '김하늘' } }
+    const rows = parseRosterRows(textToRows('1/16        양건우        87\n1/3        김하늘        92'), { grade: 2 })
+    const { matched, unmatchedRows } = regroupMembers(members, rows, 2, 'score')
+    expect(matched).toBe(2)
+    expect(unmatchedRows).toEqual([])
+  })
+})
+
+describe('모둠별 점수 평균(미리보기)', () => {
+  it('점수 있는 학생만 평균, 모둠 간 차이', () => {
+    const { stats, spread } = teamScoreStats([
+      { team: 1, score: 90 }, { team: 1, score: 70 }, { team: 2, score: 85 }, { team: 2, score: null }, { team: null, score: 100 }
+    ], 3)
+    expect(stats).toEqual([{ team: 1, n: 2, avg: 80 }, { team: 2, n: 1, avg: 85 }, { team: 3, n: 0, avg: null }])
+    expect(spread).toBe(5)
+  })
+
+  it('지그재그 편성은 모둠 평균 차이가 작다', () => {
+    const students = Array.from({ length: 32 }, (_, i) => ({ no: String(10101 + i), name: `s${i}`, score: 100 - i * 2 }))
+    const score = Object.fromEntries(students.map(s => [s.no, s.score]))
+    const list = snakeGroups(students, 8).map(s => ({ team: s.team, score: score[s.no] }))
+    expect(teamScoreStats(list, 8).spread).toBe(0)
   })
 })

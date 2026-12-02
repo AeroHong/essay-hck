@@ -457,19 +457,33 @@ function splitCsvLine(line) {
   return out
 }
 
-/** 붙여 넣은 표(엑셀 복사 = 탭) 또는 CSV 글 → 2차원 배열 */
+/**
+ * 붙여 넣은 표 → 2차원 배열. 엑셀 복사(탭) · CSV(쉼표) · NEIS처럼 칸을 여러 칸 공백으로 띄운 글
+ * ("1/16        양건우        87")을 모두 읽는다.
+ */
 export function textToRows(text) {
   const lines = String(text || '').replace(/^﻿/, '').split(/\r?\n/).filter(l => l.trim() !== '')
   const tab = lines.some(l => l.includes('\t'))
-  return lines.map(l => (tab ? l.split('\t') : splitCsvLine(l)).map(c => c.trim()))
+  return lines.map(l => {
+    if (tab) return l.split('\t').map(c => c.trim())
+    if (l.includes(',')) return splitCsvLine(l).map(c => c.trim())
+    return l.trim().split(/\s{2,}/).map(c => c.trim())
+  })
 }
 
+// NEIS의 '반/번호' — "1/16" 또는 "1/16  양건우"(한 칸에 이름까지)
+const CLASS_NO = /^(\d{1,2})\s*\/\s*(\d{1,2})(?:\s+(.+))?$/
+const pad2 = v => String(v).padStart(2, '0')
+
 /**
- * 명단 표(2차원 배열) → [{no, name, cls, score, team}]. 머리글(학번·이름·점수·반·모둠)이 있으면 그걸 쓰고,
+ * 명단 표(2차원 배열) → [{no, name, cls, classNo, score, team}]. 머리글(학번·이름·점수·반·모둠)이 있으면 그걸 쓰고,
  * 없으면 생김새로 짐작한다(4~6자리 숫자 = 학번, 한글 = 이름, 나머지 숫자 = 점수).
- * "10101 홍길동"처럼 한 칸에 같이 있어도 나눈다.
+ * "10101 홍길동"처럼 한 칸에 같이 있어도 나눈다. NEIS의 "반/번호"(예: "1/16  양건우")는 학년(grade)을 주면
+ * 학번(20116)으로 바꾸고, 학년이 없으면 학번은 비우고 classNo("1/16")만 남긴다(이름으로 맞추게).
+ * @param {string[][]} rows
+ * @param {{grade?: string|number}} [opts]
  */
-export function parseRosterRows(rows) {
+export function parseRosterRows(rows, { grade = '' } = {}) {
   const clean = (rows || []).map(r => r.map(c => String(c ?? '').trim())).filter(r => r.some(c => c))
   if (!clean.length) return []
   const header = clean[0]
@@ -484,29 +498,68 @@ export function parseRosterRows(rows) {
   if (!hasHeader) {
     const sample = body[0] || []
     sample.forEach((c, i) => {
-      if (col.no === undefined && /^\d{4,6}$/.test(c)) col.no = i
+      if (col.no === undefined && (/^\d{4,6}$/.test(c) || CLASS_NO.test(c))) col.no = i
       else if (col.name === undefined && /[가-힣]/.test(c)) col.name = i
       else if (col.score === undefined && c !== '' && Number.isFinite(Number(c))) col.score = i
     })
   }
+  const g = String(grade || '').trim()
   const out = []
   for (const r of body) {
-    let no = col.no !== undefined ? r[col.no] : ''
-    let name = col.name !== undefined ? r[col.name] : ''
+    let no = col.no !== undefined ? (r[col.no] || '') : ''
+    let name = col.name !== undefined ? (r[col.name] || '') : ''
+    let cls = col.cls !== undefined ? (r[col.cls] || '') : ''
+    let classNo = ''
+    // 반/번호 — 학번 칸에 있든 이름 칸에 같이 있든
+    const slash = no.match(CLASS_NO) || (!no && name.match(CLASS_NO))
+    if (slash) {
+      classNo = `${Number(slash[1])}/${Number(slash[2])}`
+      if (!cls) cls = String(Number(slash[1]))
+      if (slash[3] && (!name || CLASS_NO.test(name))) name = slash[3]
+      no = g ? `${g}${pad2(slash[1])}${pad2(slash[2])}` : ''
+    }
     const joined = name.match(/^(\d{4,6})[\s\-_.]*([가-힣A-Za-z].*)$/)
     if (joined) { if (!no) no = joined[1]; name = joined[2].trim() }
     if (!no && !name) continue
-    const scoreNum = col.score !== undefined ? Number(String(r[col.score]).replace(/,/g, '')) : NaN
+    const scoreNum = col.score !== undefined ? Number(String(r[col.score] ?? '').replace(/,/g, '')) : NaN
     const teamNum = col.team !== undefined ? parseInt(r[col.team], 10) : NaN
     out.push({
       no: String(no || '').trim(),
       name: String(name || '').trim(),
-      cls: col.cls !== undefined ? r[col.cls] : '',
-      score: r[col.score] !== '' && Number.isFinite(scoreNum) ? scoreNum : null,
+      cls,
+      classNo,
+      score: col.score !== undefined && r[col.score] !== '' && r[col.score] !== undefined && Number.isFinite(scoreNum) ? scoreNum : null,
       team: Number.isInteger(teamNum) && teamNum > 0 ? teamNum : null
     })
   }
   return out
+}
+
+/**
+ * 모둠별 점수 평균(미리보기용) — [{team, avg, n}], 점수 있는 학생만. spread = 가장 높은 평균 − 가장 낮은 평균.
+ * @param {Array<{team: number|null, score?: number|null}>} list
+ */
+export function teamScoreStats(list, teamCount) {
+  const teams = Array.from({ length: teamCount }, (_, i) => ({ team: i + 1, sum: 0, n: 0 }))
+  for (const s of list) {
+    if (s.team && s.team <= teamCount && typeof s.score === 'number') {
+      teams[s.team - 1].sum += s.score
+      teams[s.team - 1].n += 1
+    }
+  }
+  const stats = teams.map(t => ({ team: t.team, n: t.n, avg: t.n ? t.sum / t.n : null }))
+  const avgs = stats.map(t => t.avg).filter(v => v !== null)
+  return { stats, spread: avgs.length > 1 ? Math.max(...avgs) - Math.min(...avgs) : null }
+}
+
+/** 명단 학번(5자리 등)에서 가장 흔한 학년(첫 자리)을 짐작 — NEIS '반/번호'를 학번으로 바꿀 때 기본값 */
+export function guessGrade(members) {
+  const count = {}
+  for (const m of Object.values(members || {})) {
+    const d = /^\d{5}$/.test(m.no || '') ? m.no[0] : ''
+    if (d) count[d] = (count[d] || 0) + 1
+  }
+  return Object.entries(count).sort((a, b) => b[1] - a[1])[0]?.[0] || ''
 }
 
 /**
@@ -648,7 +701,9 @@ export function regroupMembers(members, rows, teamCount, mode) {
     // snakeGroups는 name을 그대로 돌려주므로 키를 name 자리에 실어 보낸다
     for (const s of snakeGroups(students, teamCount)) teams[s.name] = s.team
   }
-  return { teams, unmatchedRows, matched: Object.keys(rowFor).length }
+  // 미리보기용 점수(모둠 평균 표시) — 저장하지 않는다
+  const scores = Object.fromEntries(Object.entries(rowFor).filter(([, r]) => typeof r.score === 'number').map(([k, r]) => [k, r.score]))
+  return { teams, unmatchedRows, matched: Object.keys(rowFor).length, scores }
 }
 
 // ─── 내보내기 ────────────────────────────────────────────────
