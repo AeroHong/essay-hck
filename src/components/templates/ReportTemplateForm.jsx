@@ -267,7 +267,7 @@ export default function ReportTemplateForm({ form, setForm, descriptionAction = 
                         />
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <span className="text-xs text-gray-400">배점(선택, "서술형 평가-문항" 채점에 사용)</span>
+                        <span className="text-xs text-gray-400">배점(선택, 채점을 켠 배정에서 사용)</span>
                         <input
                           type="number"
                           className={`${inputClass} w-20`}

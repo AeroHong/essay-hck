@@ -150,6 +150,8 @@ export async function createAssignment(data) {
     experiment: data.experiment || null,
     // 공동 데이터 수집 — {design} 또는 null(utils/dataCollection.js). 반별 측정 데이터는 essayDataSets.
     dataCollection: data.dataCollection || null,
+    // 채점 사용 — 양식을 쓰는 배정(structured·essay_calculator)에서 켤 수 있다(utils/grading.js)
+    gradingEnabled: !!data.gradingEnabled,
     title: data.title || '',
     dueAt: data.dueAt || null,
     wordLimit: data.wordLimit || null,

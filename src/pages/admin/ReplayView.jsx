@@ -14,6 +14,7 @@ import SketchCanvas, { PromptInk } from '../../components/sketch/SketchCanvas.js
 import { PROMPT_BOX_CLASS, GROUP_BOX_CLASS } from '../../components/sketch/promptBoxes.js'
 import { inkLayerKey } from '../../utils/inkLog.js'
 import { groupMap } from '../../utils/questionTree.js'
+import { isGradingEnabled, gradableSections } from '../../utils/grading.js'
 import { sanitizePassageHtml } from '../../utils/sanitizeHtml.js'
 
 // 노트가 없을 때도 같은 배열을 넘겨야 AnnotatedAnswer가 매 렌더마다 형광펜을 다시 씌우지 않는다.
@@ -22,7 +23,8 @@ const EMPTY_NOTES = []
 // "섹션 선택" 드롭다운에서 개별 섹션이 아니라 전체를 한 번에 보고 싶을 때 고르는 값.
 const ALL_SECTIONS = '__all__'
 
-/** essay_calculator("서술형 평가-문항") 전용 채점 패널 — 문항별 점수 입력 + 총점 + 공개 토글.
+/** 채점 패널(채점을 켠 배정) — 문항별 점수 입력 + 총점 + 공개 토글. 자동 섹션(공동 데이터·실험 결과)은
+ * 배점을 정했을 때만 점수 칸이 나온다(utils/grading.js gradableSections).
  * 점수 저장과 공개는 서로 다른 동작이라(services/essay.js의 saveGrading/setScoreReleased)
  * 버튼도 분리했다 — 교사가 채점을 다 마치기 전까지는 학생에게 안 보이게 둘 수 있다. */
 function GradingPanel({ template, submission, onSaved }) {
@@ -32,14 +34,14 @@ function GradingPanel({ template, submission, onSaved }) {
 
   useEffect(() => {
     const initial = {}
-    for (const sec of template?.sections || []) {
+    for (const sec of gradableSections(template)) {
       const v = submission?.sections?.[sec.id]?.score
       initial[sec.id] = v == null ? '' : String(v)
     }
     setScores(initial)
   }, [template, submission?.id])
 
-  const sections = template?.sections || []
+  const sections = gradableSections(template)
   if (sections.length === 0) return null
 
   const totalEntered = Object.values(scores).reduce((sum, v) => sum + (v === '' ? 0 : Number(v) || 0), 0)
@@ -321,7 +323,7 @@ export default function ReplayView() {
   }, [assignmentId, uid])
 
   const usesSections = assignment?.responseType === 'structured' || assignment?.responseType === 'essay_calculator'
-  const isGradable = assignment?.responseType === 'essay_calculator'
+  const isGradable = isGradingEnabled(assignment)
 
   // 피드백 공개 시점 답안(baseline)과 지금 답안이 다르면 "수정 비교"를 켤 수 있다(재열기 후 학생이 고친 경우).
   const baseline = feedback?.baseline || null

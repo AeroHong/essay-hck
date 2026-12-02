@@ -13,6 +13,7 @@ import { linkifyText } from '../../utils/linkifyText.js'
 import { renderMathInElement } from '../../utils/mathExpression.js'
 import { hasSketch } from '../../utils/sketch.js'
 import { groupMap } from '../../utils/questionTree.js'
+import { isGradingEnabled } from '../../utils/grading.js'
 import { DATASET_PRINT_NOTE } from '../../utils/sectionTypes.js'
 import { readRosterCache } from '../../utils/rosterCache.js'
 import { resolveStudentIdentity, compareStudentIdentity } from '../../utils/studentIdentity.js'
@@ -76,7 +77,7 @@ export default function PrintSubmissions() {
   }, [hasExperiment, assignmentId, user])
 
   const usesSections = assignment?.responseType === 'structured' || assignment?.responseType === 'essay_calculator'
-  const isGradable = assignment?.responseType === 'essay_calculator'
+  const isGradable = isGradingEnabled(assignment)
   const roster = useMemo(() => readRosterCache(assignmentId)?.roster || null, [assignmentId])
   const courseNames = useMemo(
     () => Object.fromEntries(getAssignmentClassrooms(assignment).map(c => [c.courseId, c.courseName || ''])),

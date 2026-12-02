@@ -12,6 +12,7 @@ import { DESIGN_PRESETS, validateDesign, planRowCount, designOverviewText } from
 import ReportTemplateForm, { toEditorForm, formToTemplate, addAutoSectionGroup } from '../../components/templates/ReportTemplateForm.jsx'
 import { REPORT_TEMPLATE_PRESETS } from '../../utils/templatePresets.js'
 import { isAutoSection } from '../../utils/sectionTypes.js'
+import { isGradingEnabled } from '../../utils/grading.js'
 
 /** <input type="datetime-local">의 min 속성용 — 지금 이 순간을 로컬 시간대 "YYYY-MM-DDTHH:mm"로. */
 export default function AssignmentEditor() {
@@ -45,6 +46,8 @@ export default function AssignmentEditor() {
   // 공동 데이터 수집 — 모둠이 함께 측정값을 모으는 실험 설계(utils/dataCollection.js). 배정 문서의
   // dataCollection.design에 저장하고, 반별 측정 데이터는 essayDataSets에 따로 쌓인다.
   const [dataEnabled, setDataEnabled] = useState(false)
+  // 채점 — 서술형 평가는 기본으로 켜고, 보고서는 골라서 켠다(utils/grading.js). 지문 논술은 섹션이 없어 쓰지 않는다.
+  const [gradingEnabled, setGradingEnabled] = useState(false)
   const [dataDesign, setDataDesign] = useState(() => toEditorDesign(DESIGN_PRESETS.pendulum.design))
   const [status, setStatus] = useState('open')
   // 화면 상태 — 새 배정은 과제 종류를 고르기 전까지 다음 단계를 숨긴다(수정·복제는 이미 정해져 있음).
@@ -114,6 +117,7 @@ export default function AssignmentEditor() {
             setExperimentMode(assignment.experiment.mode || 'free')
             setExperimentRequired(assignment.experiment.required !== false)
           }
+          setGradingEnabled(isGradingEnabled(assignment))
           if (assignment.dataCollection?.design) {
             setDataEnabled(true)
             setDataDesign(toEditorDesign(assignment.dataCollection.design))
@@ -174,6 +178,7 @@ export default function AssignmentEditor() {
       setExperimentEnabled(false)
       setDataEnabled(false)
     }
+    if (!kindPicked || KIND_BY_TYPE[responseType] !== k.id) setGradingEnabled(k.type === 'essay_calculator')
     if (k.type === 'essay' && !passageId && passages.length) setPassageId(passages[0].id)
     if (k.type !== 'essay' && !kindPicked) setPassageId('')
     setKindPicked(true)
@@ -275,7 +280,8 @@ export default function AssignmentEditor() {
           timeLimitMinutes: parsedTimeLimit,
           focusGuardEnabled: effectiveFocusGuard,
           experiment,
-          dataCollection
+          dataCollection,
+          gradingEnabled: usesTemplate ? gradingEnabled : false
         })
         navigate(`/admin/assignments/${assignmentId}`)
         return
@@ -291,6 +297,7 @@ export default function AssignmentEditor() {
         focusGuardEnabled: effectiveFocusGuard,
         experiment,
         dataCollection,
+        gradingEnabled: usesTemplate ? gradingEnabled : false,
         title: title.trim(),
         dueAt,
         wordLimit: wordLimit ? Number(wordLimit) : null
@@ -421,8 +428,13 @@ export default function AssignmentEditor() {
     if (dataEnabled && templateHasDataset) checks.push({ level: 'ok', text: '양식에 공동 데이터 섹션이 있어요.' })
     if (experimentEnabled && templateHasExperiment) checks.push({ level: 'ok', text: '양식에 실험 결과 섹션이 있어요.' })
     if (designStats?.errors) checks.push({ level: 'warn', text: `공동 데이터 설계에 고칠 곳이 ${designStats.errors.length}개 있어요.` })
-    if (kind === 'exam' && template && unscoredCount > 0) checks.push({ level: 'warn', text: `배점이 없는 문항이 ${unscoredCount}개 있어요.` })
-    if (kind === 'exam' && template && unscoredCount === 0 && scoreTotal > 0) checks.push({ level: 'ok', text: `문항 배점 합계 ${scoreTotal}점` })
+    if (usesTemplate && gradingEnabled && template && unscoredCount > 0) {
+      const what = kind === 'exam' ? '문항' : '섹션'
+      checks.push(!isEdit && kind === 'report' && getTemplateKind(template) === 'report'
+        ? { level: 'warn', text: `채점을 켰는데 배점이 없는 ${what}이 ${unscoredCount}개 있어요.`, action: { label: '배점 넣어서 고치기', onClick: () => openTemplateSheet() } }
+        : { level: 'warn', text: `채점을 켰는데 배점이 없는 ${what}이 ${unscoredCount}개 있어요.` })
+    }
+    if (usesTemplate && gradingEnabled && template && unscoredCount === 0 && scoreTotal > 0) checks.push({ level: 'ok', text: `배점 합계 ${scoreTotal}점 — 채점 켜짐` })
     if (hasTimeLimit && experimentEnabled) checks.push({ level: 'info', text: '영상 분석 과제라 화면 이탈 감지는 쓰지 않아요(분석 앱에 다녀오는 시간이 이탈로 잡혀서).' })
     if (hasTimeLimit && !experimentEnabled && focusGuardEnabled) checks.push({ level: 'ok', text: '제한시간이 있어 화면 이탈 감지가 작동해요.' })
     if (dataEnabled && !isEdit) checks.push({ level: 'info', text: '배정을 만든 뒤 대시보드의 "📊 공동 데이터"에서 반을 추가하고 모둠을 편성하세요.' })
@@ -629,16 +641,23 @@ export default function AssignmentEditor() {
                 </StepCard>
               )}
 
-              {/* 채점 안내 — 서술형 평가 (보고서 채점 분리는 다음 단계) */}
-              {kind === 'exam' && (
-                <StepCard n={nextStep()} title="채점" sub="서술형 평가는 문항 세트의 배점으로 채점해요.">
-                  <div className="flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 px-4 py-3">
-                    <span className="text-sm font-bold text-gray-800">배점·채점 사용</span>
-                    <span className="text-xs text-gray-500">
-                      {template ? `문항 배점 합계 ${scoreTotal}점${unscoredCount ? ` · 배점 없는 문항 ${unscoredCount}개` : ''}` : '문항 세트를 고르면 배점 합계가 보여요.'}
-                      {' '}· 대시보드와 재생 화면에서 문항별로 채점하고, 공개는 교사가 정해요.
-                    </span>
-                  </div>
+              {/* 채점 — 양식을 쓰는 종류(서술형 평가·보고서). 배점은 양식의 섹션마다 정한다. */}
+              {usesTemplate && (
+                <StepCard n={nextStep()} title="채점" sub={kind === 'exam' ? '서술형 평가는 기본으로 켜져 있어요. 배점은 문항 세트에서 정해요.' : '보고서도 섹션별 배점으로 채점할 수 있어요. 배점은 양식에서 정해요.'}>
+                  <ToggleCard
+                    checked={gradingEnabled}
+                    onChange={setGradingEnabled}
+                    title="배점·채점 사용"
+                    desc={template
+                      ? `배점 합계 ${scoreTotal}점${unscoredCount ? ` · 배점 없는 ${kind === 'exam' ? '문항' : '섹션'} ${unscoredCount}개` : ''} · 재생 화면에서 섹션별로 채점하고, 대시보드에서 점수를 보고 공개해요.`
+                      : '양식을 고르면 배점 합계가 보여요.'}
+                  >
+                    {kind === 'report' && template && unscoredCount > 0 && !isEdit && getTemplateKind(template) === 'report' && (
+                      <button type="button" onClick={() => openTemplateSheet()} className="mt-3 rounded-lg border border-indigo-300 bg-white px-2.5 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-50">
+                        ✎ 이 배정용으로 고쳐서 배점 넣기
+                      </button>
+                    )}
+                  </ToggleCard>
                 </StepCard>
               )}
 
@@ -808,7 +827,7 @@ export default function AssignmentEditor() {
                       value={[experimentEnabled && '영상 분석', dataEnabled && (designStats?.rows ? `공동 데이터 · ${designStats.d.teamCount}모둠 ${designStats.rows}행` : '공동 데이터')].filter(Boolean).join(' + ') || '없음'}
                     />
                   )}
-                  {kind === 'exam' && <SummaryRow label="채점" value={template ? `${scoreTotal}점` : '—'} />}
+                  {usesTemplate && <SummaryRow label="채점" value={gradingEnabled ? (template ? `${scoreTotal}점` : '켜짐') : '안 함'} />}
                   <SummaryRow label="시간" value={hasTimeLimit ? `${timeLimitMinutes}분${waitingRoomEnabled ? ' · 대기실에서 함께 시작' : ''}` : (waitingRoomEnabled ? '대기실 · 제한 없음' : '제한 없음')} />
                   {kind !== 'report' && hasTimeLimit && !experimentEnabled && <SummaryRow label="감독" value={focusGuardEnabled ? '화면 이탈 감지' : '없음'} />}
                   {kind === 'exam' && calculatorEnabled && <SummaryRow label="도구" value="공학용 계산기" />}
@@ -919,7 +938,7 @@ export default function AssignmentEditor() {
 // ── 과제 종류 — 저장 형식(responseType)은 그대로, 화면에서만 목적별로 보여 준다 ──
 const TASK_KINDS = [
   { id: 'exam', type: 'essay_calculator', icon: '📝', label: '서술형 평가', desc: '시험. 문항 세트, 제한시간·대기실·이탈 감지, 채점' },
-  { id: 'report', type: 'structured', icon: '🔬', label: '탐구·실험 보고서', desc: '보고서 양식 + 실험 데이터(영상 분석·공동 데이터), 마감일' },
+  { id: 'report', type: 'structured', icon: '🔬', label: '탐구·실험 보고서', desc: '보고서 양식 + 실험 데이터(영상 분석·공동 데이터), 마감일, 채점(선택)' },
   { id: 'essay', type: 'essay', icon: '✍️', label: '지문 논술', desc: '지문을 읽고 한 칸에 자유 서술, 목표 분량' }
 ]
 const KIND_BY_TYPE = { essay_calculator: 'exam', structured: 'report', essay: 'essay' }

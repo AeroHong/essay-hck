@@ -31,6 +31,7 @@ import { subscribeFeedback } from '../../services/feedback.js'
 import { subscribeExperimentResult, buildExperimentUrl, EXPERIMENT_MODES } from '../../services/experiments.js'
 import { sectionHasAnswer } from '../../utils/sketch.js'
 import { isAutoSection } from '../../utils/sectionTypes.js'
+import { isGradingEnabled } from '../../utils/grading.js'
 import { LogoMark } from '../../components/brand/Logo.jsx'
 
 // 피드백이 없을 때도 같은 배열을 넘겨 AnnotatedAnswer가 매 렌더마다 형광펜을 다시 씌우지 않게 한다.
@@ -526,10 +527,10 @@ export default function EssayWritePage() {
   const isPastDue = assignment.dueAt?.toDate ? assignment.dueAt.toDate() < new Date() : false
   const wordLimit = assignment.wordLimit || passage?.wordLimitGuide || 800
 
-  // 채점 결과는 essay_calculator이고 교사가 공개(scoreReleased)했을 때만 보여준다 — 저장은
+  // 채점 결과는 채점을 켠 배정(utils/grading.js)이고 교사가 공개(scoreReleased)했을 때만 보여준다 — 저장은
   // 미리 해둬도 "공개" 전까지는 학생 화면에 나타나지 않는다(services/essay.js의 saveGrading/
   // setScoreReleased가 서로 다른 동작인 이유).
-  const showScores = isEssayCalculatorType && submission?.scoreReleased
+  const showScores = isGradingEnabled(assignment) && submission?.scoreReleased
   const sectionScores = showScores
     ? Object.fromEntries((template?.sections || []).map(sec => [sec.id, { score: submission.sections?.[sec.id]?.score ?? null, maxScore: sec.maxScore ?? null }]))
     : null

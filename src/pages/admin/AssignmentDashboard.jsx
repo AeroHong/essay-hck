@@ -6,6 +6,7 @@ import { getAssignment, getPassage, subscribeSubmissions, reopenSubmission, rest
 import { releaseFeedbackForAssignment } from '../../services/feedback.js'
 import { getTemplate } from '../../services/reportTemplates.js'
 import { isAutoSection } from '../../utils/sectionTypes.js'
+import { isGradingEnabled, usesSectionsType } from '../../utils/grading.js'
 import { rtdb } from '../../firebase.js'
 import AiFlagBadge from '../../components/AiFlagBadge.jsx'
 import PresenceBadge from '../../components/PresenceBadge.jsx'
@@ -233,7 +234,7 @@ export default function AssignmentDashboard() {
     }
   }
 
-  // "서술형 평가-문항"(essay_calculator) 전용 — 학생별로 하나씩 공개하는 것(ReplayView.jsx의
+  // 채점을 켠 배정 전용 — 학생별로 하나씩 공개하는 것(ReplayView.jsx의
   // GradingPanel)과 별개로, 채점을 다 마친 뒤 한 번에 전체 공개/비공개하고 싶을 때 쓴다.
   async function handleReleaseAll(released) {
     const label = released ? '전체 공개' : '전체 비공개'
@@ -661,10 +662,11 @@ export default function AssignmentDashboard() {
   const lateCount = filteredSubmissions.filter(s => isLateSubmission(s, assignment)).length
 
   const isStructured = assignment?.responseType === 'structured'
-  const isGradable = assignment?.responseType === 'essay_calculator'
+  // 채점은 배정의 gradingEnabled로 정한다(예전 배정은 '서술형 평가-문항'만) — utils/grading.js
+  const isGradable = isGradingEnabled(assignment)
   // essay_calculator도 structured와 같은 sections 데이터 모양을 쓴다([[EssayWritePage]]의
   // usesSections와 같은 이유) — 대시보드 집계/표시도 둘을 동일하게 취급한다.
-  const usesSections = isStructured || isGradable
+  const usesSections = isStructured || usesSectionsType(assignment?.responseType)
   // 화면 이탈 감지는 제한시간 평가에서만 켜진다 — 그 전에 쌓인 기록이 있으면 컬럼은 계속 보여준다.
   const focusGuardActive = isFocusGuardActive(assignment)
   const showLeaveColumn = focusGuardActive || submissions.some(s => s.leaveCount > 0)
@@ -686,7 +688,7 @@ export default function AssignmentDashboard() {
     return { done, total: secs.length }
   }
 
-  // isGradable(essay_calculator) 전용 — 문항 배점 합계, 표에 "X / 총점"으로 보여줄 때 쓴다.
+  // 채점을 켠 배정 전용 — 문항 배점 합계, 표에 "X / 총점"으로 보여줄 때 쓴다.
   const totalMaxScore = (template?.sections || []).reduce((sum, s) => sum + (s.maxScore || 0), 0)
 
   function pastedInfo(sub) {
