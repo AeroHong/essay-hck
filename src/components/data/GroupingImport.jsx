@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react'
-import { textToRows, parseRosterRows, snakeGroups, memberKey, regroupMembers, guessGrade, teamScoreStats } from '../../utils/dataCollection.js'
+import { textToRows, parseRosterRows, snakeGroups, memberKey, regroupMembers, guessGrade, teamScoreStats, balancedGroups } from '../../utils/dataCollection.js'
 import { readSpreadsheetFile } from '../../utils/spreadsheetFile.js'
 
 /**
  * 모둠 편성 — 엑셀에서 복사해 붙여 넣거나 파일(.xlsx/.csv)을 고른다.
- * 파일에 모둠 열이 있으면 그대로, 점수 열이 있으면 성적 고르게 섞기(지그재그: 1→N, N→1 …), 둘 다 없으면 학번 순으로 차례대로 나눈다.
+ * 파일에 모둠 열이 있으면 그대로, 점수 열이 있으면 '상위권 1명씩 + 평균 균형'(무작위 조합 중 모둠 평균이 가장 고른 것,
+ * 다시 섞기 가능) — 지그재그도 고를 수 있다 —, 둘 다 없으면 학번 순으로 차례대로 나눈다.
  * 점수는 이 화면(브라우저)에서 편성 계산에만 쓰고 onSave로는 모둠 번호만 넘긴다.
  *
  * 두 가지 방식:
@@ -21,6 +22,8 @@ export default function GroupingImport({ teamCount, members = {}, onSave, onClos
   const [mode, setMode] = useState('auto')
   const [clsFilter, setClsFilter] = useState('')
   const [saving, setSaving] = useState(false)
+  // '상위권 1명씩 + 평균 균형'의 무작위 시드 — 다시 섞기 때마다 바꾼다
+  const [seed, setSeed] = useState(() => Math.floor(Math.random() * 1e9))
   // NEIS '반/번호'를 학번으로 바꿀 학년 — 명단 학번에서 짐작해 채워 둔다
   const [grade, setGrade] = useState(() => guessGrade(members))
 
@@ -30,12 +33,12 @@ export default function GroupingImport({ teamCount, members = {}, onSave, onClos
   const picked = clsFilter ? students.filter(s => s.cls === clsFilter) : students
   const hasTeam = picked.some(s => s.team)
   const hasScore = picked.some(s => typeof s.score === 'number')
-  const effectiveMode = mode === 'auto' ? (hasTeam ? 'file' : hasScore ? 'score' : 'order') : mode
+  const effectiveMode = mode === 'auto' ? (hasTeam ? 'file' : hasScore ? 'balanced' : 'order') : mode
 
   // 결과: [{key, no, name, team}] + (명단 맞추기) 맞추지 못한 표의 행
   const { result, unmatchedRows } = useMemo(() => {
     if (matchMode) {
-      const r = regroupMembers(members, picked, teamCount, effectiveMode)
+      const r = regroupMembers(members, picked, teamCount, effectiveMode, { seed })
       return {
         result: Object.entries(r.teams).map(([key, team]) => ({ key, no: members[key].no, name: members[key].name, team, score: r.scores[key] ?? null })),
         unmatchedRows: r.unmatchedRows
@@ -45,6 +48,8 @@ export default function GroupingImport({ teamCount, members = {}, onSave, onClos
     let list
     if (effectiveMode === 'file') {
       list = picked.map(s => ({ no: s.no, name: s.name, team: s.team && s.team <= teamCount ? s.team : null }))
+    } else if (effectiveMode === 'balanced') {
+      list = balancedGroups(picked, teamCount, { seed })
     } else if (effectiveMode === 'score') {
       list = snakeGroups(picked, teamCount)
     } else {
@@ -54,9 +59,14 @@ export default function GroupingImport({ teamCount, members = {}, onSave, onClos
     // 점수는 미리보기의 모둠 평균에만 쓴다(저장할 때는 빠짐)
     const scoreOf = Object.fromEntries(picked.map(s => [memberKey(s), s.score]))
     return { result: list.map(s => ({ key: memberKey(s), ...s, score: scoreOf[memberKey(s)] ?? null })), unmatchedRows: [] }
-  }, [matchMode, members, picked, effectiveMode, teamCount])
+  }, [matchMode, members, picked, effectiveMode, teamCount, seed])
 
   const scoreStats = useMemo(() => teamScoreStats(result, teamCount), [result, teamCount])
+  // 상위권(성적 1~모둠 수 등) — '상위권 1명씩' 편성에서 ★로 표시해 모둠마다 한 명씩인지 눈으로 확인하게
+  const topKeys = useMemo(() => {
+    if (effectiveMode !== 'balanced') return new Set()
+    return new Set(result.filter(s => typeof s.score === 'number').sort((a, b) => b.score - a.score).slice(0, teamCount).map(s => s.key))
+  }, [result, effectiveMode, teamCount])
   const showAverages = scoreStats.stats.some(t => t.n > 0)
 
   const byTeam = useMemo(() => {
@@ -169,14 +179,23 @@ export default function GroupingImport({ teamCount, members = {}, onSave, onClos
               <label className="flex items-center gap-1 text-gray-600">
                 편성 방법
                 <select value={mode} onChange={e => setMode(e.target.value)} className="rounded border border-gray-200 px-1.5 py-1">
-                  <option value="auto">자동 ({hasTeam ? '파일의 모둠대로' : hasScore ? '성적 고르게 섞기' : '학번 순 차례대로'})</option>
+                  <option value="auto">자동 ({hasTeam ? '파일의 모둠대로' : hasScore ? '상위권 1명씩 + 평균 균형' : '학번 순 차례대로'})</option>
                   {hasTeam && <option value="file">파일의 모둠 번호대로</option>}
+                  {hasScore && <option value="balanced">상위권 1명씩 + 평균 균형 (무작위 조합 중 가장 고르게)</option>}
                   {hasScore && <option value="score">성적 고르게 섞기 (지그재그: 1→{teamCount}모둠, {teamCount}→1모둠 …)</option>}
                   <option value="order">학번 순 차례대로</option>
                 </select>
               </label>
             </div>
 
+            {effectiveMode === 'balanced' && (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg bg-indigo-50 px-3 py-2 text-xs text-indigo-900">
+                <span>★ 성적 1~{teamCount}등이 모둠마다 한 명씩 들어가고, 나머지는 모둠 평균이 가장 고르게 되는 조합을 찾았어요.</span>
+                <button type="button" onClick={() => setSeed(Math.floor(Math.random() * 1e9))} className="ml-auto rounded-lg border border-indigo-300 bg-white px-2.5 py-1 font-bold text-indigo-700 hover:bg-indigo-100">
+                  🎲 다른 조합으로 다시 섞기
+                </button>
+              </div>
+            )}
             {showAverages && scoreStats.spread !== null && (
               <p className="text-xs text-gray-600">
                 모둠 평균 차이(가장 높은 모둠 − 가장 낮은 모둠): <b>{scoreStats.spread.toFixed(1)}점</b>
@@ -193,7 +212,12 @@ export default function GroupingImport({ teamCount, members = {}, onSave, onClos
                     )}
                   </p>
                   <ul className="space-y-0.5 text-xs text-gray-700">
-                    {list.map(s => <li key={s.key}>{s.no || s.classNo} {s.name}</li>)}
+                    {list.map(s => (
+                      <li key={s.key} className={topKeys.has(s.key) ? 'font-semibold text-indigo-800' : ''}>
+                        {topKeys.has(s.key) && <span className="mr-0.5 text-amber-500" title={`성적 상위 ${teamCount}명`}>★</span>}
+                        {s.no || s.classNo} {s.name}
+                      </li>
+                    ))}
                   </ul>
                 </div>
               ))}

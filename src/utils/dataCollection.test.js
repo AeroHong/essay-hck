@@ -3,7 +3,7 @@ import {
   DESIGN_PRESETS, cloneDesign, validateDesign, teamAssignments, planRows, planRowCount,
   parseFormula, evalFormula, rowValues, parseMeasureInput, textToRows, parseRosterRows,
   snakeGroups, findMember, buildExportTable, tableToCsv, formatCond, designOverviewText,
-  mergeRosterMembers, regroupMembers, guessGrade, teamScoreStats
+  mergeRosterMembers, regroupMembers, guessGrade, teamScoreStats, balancedGroups
 } from './dataCollection.js'
 
 const pendulum = () => cloneDesign(DESIGN_PRESETS.pendulum.design)
@@ -290,5 +290,53 @@ describe('모둠별 점수 평균(미리보기)', () => {
     const score = Object.fromEntries(students.map(s => [s.no, s.score]))
     const list = snakeGroups(students, 8).map(s => ({ team: s.team, score: score[s.no] }))
     expect(teamScoreStats(list, 8).spread).toBe(0)
+  })
+})
+
+describe('상위권 1명씩 + 평균 균형 편성', () => {
+  const students = Array.from({ length: 30 }, (_, i) => ({ no: String(10101 + i), name: `s${i}`, score: Math.round(100 - i * 1.7 + ((i * 37) % 11)) }))
+  const score = Object.fromEntries(students.map(s => [s.no, s.score]))
+  const ranked = [...students].sort((a, b) => b.score - a.score)
+
+  it('상위 8명은 모둠마다 한 명씩', () => {
+    const out = balancedGroups(students, 8, { seed: 7 })
+    const team = Object.fromEntries(out.map(s => [s.no, s.team]))
+    const topTeams = ranked.slice(0, 8).map(s => team[s.no])
+    expect(new Set(topTeams).size).toBe(8)
+  })
+
+  it('인원 차이 최대 1명, 평균 차이가 지그재그 이하로 작다', () => {
+    const out = balancedGroups(students, 8, { seed: 7 })
+    const sizes = Array(8).fill(0)
+    out.forEach(s => { sizes[s.team - 1] += 1 })
+    expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1)
+    const bal = teamScoreStats(out.map(s => ({ team: s.team, score: score[s.no] })), 8).spread
+    const zig = teamScoreStats(snakeGroups(students, 8).map(s => ({ team: s.team, score: score[s.no] })), 8).spread
+    expect(bal).toBeLessThanOrEqual(zig + 1e-9)
+    expect(bal).toBeLessThan(3)
+  })
+
+  it('같은 시드는 같은 결과, 다른 시드는 다른 조합', () => {
+    const a = balancedGroups(students, 8, { seed: 1 }).map(s => s.team).join()
+    expect(balancedGroups(students, 8, { seed: 1 }).map(s => s.team).join()).toBe(a)
+    const others = [2, 3, 4, 5].map(seed => balancedGroups(students, 8, { seed }).map(s => s.team).join())
+    expect(others.some(o => o !== a)).toBe(true)
+  })
+
+  it('점수 없는 학생은 인원이 적은 모둠으로, 결과에 점수 없음', () => {
+    const out = balancedGroups([...students.slice(0, 15), { no: '99999', name: '전입', score: null }], 4, { seed: 3 })
+    const sizes = Array(4).fill(0)
+    out.forEach(s => { sizes[s.team - 1] += 1 })
+    expect(Math.max(...sizes) - Math.min(...sizes)).toBe(0)
+    expect(out.every(s => !('score' in s))).toBe(true)
+  })
+
+  it('명단에 맞춰 다시 나누기에서도 쓸 수 있다', () => {
+    const members = Object.fromEntries(students.slice(0, 16).map(s => [`h:${s.no}`, { no: s.no, name: s.name }]))
+    const rows = students.slice(0, 16).map(s => ({ no: s.no, name: s.name, score: s.score }))
+    const { teams } = regroupMembers(members, rows, 4, 'balanced', { seed: 9 })
+    expect(Object.values(teams).every(t => t >= 1 && t <= 4)).toBe(true)
+    const top4 = [...rows].sort((a, b) => b.score - a.score).slice(0, 4).map(r => teams[`h:${r.no}`])
+    expect(new Set(top4).size).toBe(4)
   })
 })

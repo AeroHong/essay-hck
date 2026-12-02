@@ -589,6 +589,113 @@ export function snakeGroups(students, teamCount) {
   return out.sort((a, b) => (a.no || '').localeCompare(b.no || '', 'ko', { numeric: true }) || a.name.localeCompare(b.name, 'ko'))
 }
 
+/** 시드가 있는 난수(같은 시드 = 같은 결과 — 미리보기가 다시 그려져도 조합이 바뀌지 않게) */
+function seededRandom(seed) {
+  let a = (Number(seed) || 1) >>> 0
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+function shuffled(list, rand) {
+  const a = [...list]
+  for (let i = a.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rand() * (i + 1))
+    ;[a[i], a[j]] = [a[j], a[i]]
+  }
+  return a
+}
+
+/**
+ * 상위권 1명씩 + 평균 균형(무작위) 편성.
+ * 1) 성적 1등부터 모둠 수만큼을 모둠마다 한 명씩(어느 모둠인지는 무작위) 고정한다.
+ * 2) 나머지는 무작위로 채운 뒤, 두 학생을 맞바꿔 모둠 평균의 흩어짐(분산)이 줄면 바꾸기를 더 나아지지 않을 때까지
+ *    반복한다(상위권은 맞바꾸지 않음). 이것을 여러 번(restarts) 해서 가장 고른 조합을 고른다.
+ * 3) 모둠 인원 차이는 최대 1명. 점수 없는 학생은 마지막에 인원이 적은 모둠으로(평균 계산에서는 빠짐).
+ * 같은 seed면 같은 결과 — '다시 섞기'는 seed를 바꾼다. 점수는 돌려주는 값에 넣지 않는다.
+ * @returns {Array<{no, name, team}>} 학번 순
+ */
+export function balancedGroups(students, teamCount, { seed = 1, restarts = 80 } = {}) {
+  const n = Math.max(1, Number(teamCount) || 1)
+  const scored = students.filter(s => typeof s.score === 'number').sort((a, b) => b.score - a.score)
+  const unscored = students.filter(s => typeof s.score !== 'number')
+  if (scored.length === 0) return snakeGroups(students, n)
+  const rand = seededRandom(seed)
+  const top = scored.slice(0, n)
+  const rest = scored.slice(n)
+  const total = scored.length
+  const base = Math.floor(total / n)
+  const extra = total % n
+
+  let best = null
+  for (let r = 0; r < restarts; r += 1) {
+    // 모둠별 정원: 기본 + (무작위로 고른 extra개 모둠은 1명 더)
+    const bigTeams = new Set(shuffled([...Array(n).keys()], rand).slice(0, extra))
+    const capacity = Array.from({ length: n }, (_, t) => base + (bigTeams.has(t) ? 1 : 0))
+    const teamOf = new Map()
+    const sum = Array(n).fill(0)
+    const cnt = Array(n).fill(0)
+    // 상위권: 모둠마다 한 명(인원이 모둠 수보다 적으면 앞 모둠부터)
+    shuffled([...Array(n).keys()], rand).slice(0, top.length).forEach((t, i) => {
+      teamOf.set(top[i], t); sum[t] += top[i].score; cnt[t] += 1
+    })
+    // 나머지: 무작위 순서로 빈 자리에
+    let t = 0
+    for (const s of shuffled(rest, rand)) {
+      while (cnt[t] >= capacity[t]) t = (t + 1) % n
+      teamOf.set(s, t); sum[t] += s.score; cnt[t] += 1
+      t = (t + 1) % n
+    }
+    const cost = () => {
+      const avgs = sum.map((v, i) => (cnt[i] ? v / cnt[i] : 0))
+      const mean = avgs.reduce((a, b) => a + b, 0) / n
+      return avgs.reduce((acc, v) => acc + (v - mean) ** 2, 0)
+    }
+    // 맞바꾸기 — 나아지지 않을 때까지
+    let current = cost()
+    let improved = true
+    let guard = 0
+    while (improved && guard < 60) {
+      improved = false
+      guard += 1
+      for (let i = 0; i < rest.length; i += 1) {
+        for (let j = i + 1; j < rest.length; j += 1) {
+          const a = rest[i]
+          const b = rest[j]
+          const ta = teamOf.get(a)
+          const tb = teamOf.get(b)
+          if (ta === tb || a.score === b.score) continue
+          sum[ta] += b.score - a.score
+          sum[tb] += a.score - b.score
+          const next = cost()
+          if (next < current - 1e-9) {
+            teamOf.set(a, tb); teamOf.set(b, ta); current = next; improved = true
+          } else {
+            sum[ta] -= b.score - a.score
+            sum[tb] -= a.score - b.score
+          }
+        }
+      }
+    }
+    if (!best || current < best.cost - 1e-9) best = { cost: current, teamOf: new Map(teamOf), cnt: [...cnt] }
+  }
+
+  const out = scored.map(s => ({ no: s.no, name: s.name, team: best.teamOf.get(s) + 1 }))
+  const sizes = [...best.cnt]
+  for (const s of shuffled(unscored, rand)) {
+    const min = Math.min(...sizes)
+    const choices = sizes.map((v, i) => (v === min ? i : -1)).filter(i => i >= 0)
+    const team = choices[Math.floor(rand() * choices.length)]
+    sizes[team] += 1
+    out.push({ no: s.no, name: s.name, team: team + 1 })
+  }
+  return out.sort((a, b) => (a.no || '').localeCompare(b.no || '', 'ko', { numeric: true }) || a.name.localeCompare(b.name, 'ko'))
+}
+
 /** 명단 항목의 저장 키 — 학번이 있으면 학번, 없으면 이름 */
 export function memberKey(m) {
   return (m.no || '').trim() || `name:${(m.name || '').trim()}`
@@ -672,10 +779,10 @@ export function mergeRosterMembers(members, roster) {
  * @param {Record<string, object>} members
  * @param {Array<{no, name, score, team}>} rows 성적(또는 모둠) 표 — 빈 배열이면 학번 순 차례대로
  * @param {number} teamCount
- * @param {'score'|'file'|'order'} mode
+ * @param {'balanced'|'score'|'file'|'order'} mode  balanced = 상위권 1명씩 + 평균 균형, score = 지그재그
  * @returns {{teams: Record<string, number|null>, unmatchedRows: Array, matched: number}}
  */
-export function regroupMembers(members, rows, teamCount, mode) {
+export function regroupMembers(members, rows, teamCount, mode, { seed = 1 } = {}) {
   const entries = Object.entries(members || {}).filter(([, m]) => !m.missing)
   const rowFor = {}
   const unmatchedRows = []
@@ -696,10 +803,11 @@ export function regroupMembers(members, rows, teamCount, mode) {
     }
   } else {
     const students = entries
-      .map(([k, m]) => ({ no: m.no || '', name: k, score: mode === 'score' ? rowFor[k]?.score ?? null : null, sortNo: m.no || '' }))
+      .map(([k, m]) => ({ no: m.no || '', name: k, score: mode === 'score' || mode === 'balanced' ? rowFor[k]?.score ?? null : null, sortNo: m.no || '' }))
       .sort((a, b) => a.sortNo.localeCompare(b.sortNo, 'ko', { numeric: true }))
-    // snakeGroups는 name을 그대로 돌려주므로 키를 name 자리에 실어 보낸다
-    for (const s of snakeGroups(students, teamCount)) teams[s.name] = s.team
+    // snakeGroups·balancedGroups는 name을 그대로 돌려주므로 키를 name 자리에 실어 보낸다
+    const grouped = mode === 'balanced' ? balancedGroups(students, teamCount, { seed }) : snakeGroups(students, teamCount)
+    for (const s of grouped) teams[s.name] = s.team
   }
   // 미리보기용 점수(모둠 평균 표시) — 저장하지 않는다
   const scores = Object.fromEntries(Object.entries(rowFor).filter(([, r]) => typeof r.score === 'number').map(([k, r]) => [k, r.score]))
