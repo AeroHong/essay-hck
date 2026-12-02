@@ -2,13 +2,16 @@ import React, { useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../App.jsx'
 import { listPassages, getAssignment, createAssignment, updateAssignment } from '../../services/essay.js'
-import { listTemplates, getTemplateKind, TEMPLATE_KIND_QUESTION_SET } from '../../services/reportTemplates.js'
+import { listTemplates, getTemplateKind, TEMPLATE_KIND_QUESTION_SET, createTemplate, updateTemplate } from '../../services/reportTemplates.js'
 import { hasClassroomConfig, signInToClassroom, listMyCourses, createCourseWork, getClassroomErrorMessage } from '../../services/classroom.js'
 import { nowForDatetimeLocal } from '../../utils/datetimeLocal.js'
 import { EXPERIMENT_MODES } from '../../services/experiments.js'
 import AppHeader from '../../components/brand/AppHeader.jsx'
 import DesignEditor, { normalizeDesign, toEditorDesign } from '../../components/data/DesignEditor.jsx'
-import { DESIGN_PRESETS, validateDesign } from '../../utils/dataCollection.js'
+import { DESIGN_PRESETS, validateDesign, planRowCount, designOverviewText } from '../../utils/dataCollection.js'
+import ReportTemplateForm, { toEditorForm, formToTemplate, addAutoSectionGroup } from '../../components/templates/ReportTemplateForm.jsx'
+import { REPORT_TEMPLATE_PRESETS } from '../../utils/templatePresets.js'
+import { isAutoSection } from '../../utils/sectionTypes.js'
 
 /** <input type="datetime-local">의 min 속성용 — 지금 이 순간을 로컬 시간대 "YYYY-MM-DDTHH:mm"로. */
 export default function AssignmentEditor() {
@@ -44,6 +47,17 @@ export default function AssignmentEditor() {
   const [dataEnabled, setDataEnabled] = useState(false)
   const [dataDesign, setDataDesign] = useState(() => toEditorDesign(DESIGN_PRESETS.pendulum.design))
   const [status, setStatus] = useState('open')
+  // 화면 상태 — 새 배정은 과제 종류를 고르기 전까지 다음 단계를 숨긴다(수정·복제는 이미 정해져 있음).
+  const [kindPicked, setKindPicked] = useState(isEdit || isCopy)
+  const [kindOpen, setKindOpen] = useState(false)
+  const [showAllTemplates, setShowAllTemplates] = useState(false)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [designOpen, setDesignOpen] = useState(false)
+  // '이 배정용으로 고치기' 시트 — { form, editingId } 또는 null. 기본 양식은 그대로 두고 복사본을 새 양식으로
+  // 저장해 이 배정에 연결한다. 이번 화면에서 만든 복사본(draftTemplateIds)을 다시 고치면 새로 만들지 않고 그걸 고친다.
+  const [templateSheet, setTemplateSheet] = useState(null)
+  const [draftTemplateIds, setDraftTemplateIds] = useState([])
+  const [templateSaving, setTemplateSaving] = useState(false)
   const [saving, setSaving] = useState(false)
   const [loading, setLoading] = useState(isEdit || isCopy)
   const [accessDenied, setAccessDenied] = useState(false)
@@ -150,6 +164,66 @@ export default function AssignmentEditor() {
     if (current && getTemplateKind(current) === preferredKind) return
     const preferred = templates.find(t => getTemplateKind(t) === preferredKind)
     if (preferred) setTemplateId(preferred.id)
+  }
+
+  // 과제 종류 고르기(새 배정·복제에서만) — 실험 데이터는 보고서 전용이라 다른 종류로 바꾸면 끈다.
+  // 지문은 지문 논술에서만 첫 지문을 미리 고르고, 다른 종류에서는 '없음'으로 시작한다.
+  function handleKindPick(k) {
+    handleResponseTypeChange(k.type)
+    if (k.type !== 'structured') {
+      setExperimentEnabled(false)
+      setDataEnabled(false)
+    }
+    if (k.type === 'essay' && !passageId && passages.length) setPassageId(passages[0].id)
+    if (k.type !== 'essay' && !kindPicked) setPassageId('')
+    setKindPicked(true)
+    setKindOpen(false)
+  }
+
+  /**
+   * 양식 시트 열기. base가 없으면 지금 고른 양식, 그것도 없으면 '공동 데이터 탐구 보고서' 예시에서 시작한다.
+   * @param {{addDataset?: boolean, preset?: string}} opts
+   */
+  function openTemplateSheet({ addDataset = false, preset = null } = {}) {
+    const current = templates.find(t => t.id === templateId)
+    const usePreset = Boolean(preset) || !current || getTemplateKind(current) !== 'report'
+    const base = usePreset ? REPORT_TEMPLATE_PRESETS[preset || 'dataInquiry'].template : current
+    const editingId = !usePreset && draftTemplateIds.includes(current.id) ? current.id : null
+    let form = toEditorForm(base)
+    if (!editingId) form.title = `${base.title} — ${title.trim() || '이 배정용'}`
+    if (addDataset) form = addAutoSectionGroup(form, 'dataset', 'Ⅱ. 실험 결과')
+    setTemplateSheet({ form, editingId, fromPreset: usePreset })
+  }
+
+  function fillOverviewFromDesign() {
+    if (!templateSheet) return
+    const overview = designOverviewText(normalizeDesign(dataDesign))
+    const cur = templateSheet.form.description.trim()
+    if (cur && cur !== overview && !window.confirm('양식 설명을 설계 내용으로 바꿀까요? 지금 적힌 설명은 사라집니다.')) return
+    setTemplateSheet(prev => ({ ...prev, form: { ...prev.form, description: overview } }))
+  }
+
+  async function saveTemplateSheet() {
+    const { payload, error } = formToTemplate(templateSheet.form)
+    if (error) { alert(error); return }
+    setTemplateSaving(true)
+    try {
+      if (templateSheet.editingId) {
+        await updateTemplate(templateSheet.editingId, payload)
+        setTemplates(prev => prev.map(t => (t.id === templateSheet.editingId ? { ...t, ...payload } : t)))
+      } else {
+        const id = await createTemplate(payload)
+        setTemplates(prev => [{ id, ...payload, kind: 'report', active: true, createdBy: user.uid }, ...prev])
+        setDraftTemplateIds(prev => [...prev, id])
+        setTemplateId(id)
+      }
+      setTemplateSheet(null)
+    } catch (err) {
+      console.error('양식 저장 실패:', err)
+      alert('양식을 저장하지 못했습니다. 다시 시도해 주세요.')
+    } finally {
+      setTemplateSaving(false)
+    }
   }
 
   async function handleSave() {
@@ -278,7 +352,8 @@ export default function AssignmentEditor() {
     }
   }
 
-  const inputClass = 'w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300'
+
+  const inputClass = 'w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300 disabled:bg-gray-50 disabled:text-gray-500'
   const labelClass = 'block text-xs font-bold text-gray-600 mb-1.5'
 
   if (loading) {
@@ -296,337 +371,620 @@ export default function AssignmentEditor() {
     )
   }
 
+  // ── 단계 구성 — 과제 종류에 따라 보이는 단계가 다르다 ──
+  const kind = KIND_BY_TYPE[responseType] || 'exam'
+  const kindInfo = TASK_KINDS.find(k => k.id === kind)
+  const template = usesTemplate ? (templates.find(t => t.id === templateId) || null) : null
+  const preferredTemplateKind = kind === 'exam' ? TEMPLATE_KIND_QUESTION_SET : 'report'
+  const listedTemplates = showAllTemplates || isEdit
+    ? templates
+    : templates.filter(t => getTemplateKind(t) === preferredTemplateKind || t.id === templateId)
+  const hiddenTemplateCount = templates.length - listedTemplates.length
+  // 실험 데이터는 보고서에서만 — 다른 종류의 예전 배정에 이미 켜져 있으면 끌 수 있게 보여 준다.
+  const showExperimentStep = kind === 'report' || experimentEnabled || dataEnabled
+  const showProgress = kindPicked
+  const sectionsOfTemplate = template?.sections || []
+  const templateHasDataset = sectionsOfTemplate.some(s => s.type === 'dataset')
+  const templateHasExperiment = sectionsOfTemplate.some(s => s.type === 'experiment')
+  const scoreTotal = sectionsOfTemplate.reduce((sum, s) => sum + (Number(s.maxScore) || 0), 0)
+  const unscoredCount = sectionsOfTemplate.filter(s => !isAutoSection(s) && !(Number(s.maxScore) > 0)).length
+  const designStats = (() => {
+    if (!dataEnabled) return null
+    const d = normalizeDesign(dataDesign)
+    const errs = validateDesign(d)
+    if (errs.length) return { errors: errs }
+    const split = d.factors.filter(f => f.split)
+    const all = d.factors.filter(f => !f.split)
+    return {
+      d,
+      rows: planRowCount(d),
+      split: split.map(f => f.label).join(' × ') || '없음',
+      all: all.length ? `${all.map(f => `${f.label} ${f.levels.length}`).join(' × ')} × ${d.trials}회` : `${d.trials}회`
+    }
+  })()
+  const hasTimeLimit = timeLimitMinutes !== ''
+
+  // ── 설정 확인(요약 패널) ── level: ok | warn | info
+  const checks = []
+  if (kindPicked) {
+    if (!title.trim()) checks.push({ level: 'warn', text: '배정 제목을 입력해 주세요.' })
+    if (usesTemplate && !template) checks.push({ level: 'warn', text: kind === 'exam' ? '문항 세트를 골라 주세요.' : '보고서 양식을 골라 주세요.' })
+    if (responseType === 'essay' && !passageId) checks.push({ level: 'warn', text: '지문을 골라 주세요.' })
+    if (dataEnabled && template && !templateHasDataset) {
+      const msg = '공동 데이터를 켰지만 양식에 "📊 공동 데이터" 섹션이 없어요. 학생 보고서에 학급 데이터표가 들어가지 않아요.'
+      checks.push(!isEdit && getTemplateKind(template) === 'report'
+        ? { level: 'warn', text: msg, action: { label: '섹션 넣어서 고치기', onClick: () => openTemplateSheet({ addDataset: true }) } }
+        : { level: 'warn', text: msg, link: `/admin/templates/${template.id}/edit`, linkText: '양식 편집' })
+    }
+    if (!dataEnabled && templateHasDataset) checks.push({ level: 'warn', text: '양식에 공동 데이터 섹션이 있는데 공동 데이터 수집이 꺼져 있어요.' })
+    if (!experimentEnabled && templateHasExperiment) checks.push({ level: 'warn', text: '양식에 실험 결과 섹션이 있는데 영상 분석이 꺼져 있어요.' })
+    if (dataEnabled && templateHasDataset) checks.push({ level: 'ok', text: '양식에 공동 데이터 섹션이 있어요.' })
+    if (experimentEnabled && templateHasExperiment) checks.push({ level: 'ok', text: '양식에 실험 결과 섹션이 있어요.' })
+    if (designStats?.errors) checks.push({ level: 'warn', text: `공동 데이터 설계에 고칠 곳이 ${designStats.errors.length}개 있어요.` })
+    if (kind === 'exam' && template && unscoredCount > 0) checks.push({ level: 'warn', text: `배점이 없는 문항이 ${unscoredCount}개 있어요.` })
+    if (kind === 'exam' && template && unscoredCount === 0 && scoreTotal > 0) checks.push({ level: 'ok', text: `문항 배점 합계 ${scoreTotal}점` })
+    if (hasTimeLimit && experimentEnabled) checks.push({ level: 'info', text: '영상 분석 과제라 화면 이탈 감지는 쓰지 않아요(분석 앱에 다녀오는 시간이 이탈로 잡혀서).' })
+    if (hasTimeLimit && !experimentEnabled && focusGuardEnabled) checks.push({ level: 'ok', text: '제한시간이 있어 화면 이탈 감지가 작동해요.' })
+    if (dataEnabled && !isEdit) checks.push({ level: 'info', text: '배정을 만든 뒤 대시보드의 "📊 공동 데이터"에서 반을 추가하고 모둠을 편성하세요.' })
+    if (!isEdit && classroomEnabled && courses && selectedCourseIds.length === 0) checks.push({ level: 'warn', text: '게시할 Classroom 수업을 골라 주세요.' })
+  }
+
+  const canSave = kindPicked && !saving && !publishing &&
+    !(responseType === 'essay' && passages.length === 0) && !(usesTemplate && templates.length === 0)
+  const saveLabel = publishing ? 'Classroom에 게시 중…' : saving ? '저장 중…' : isEdit ? '변경 사항 저장' : '배정 만들기'
+
+  let stepNo = 1
+  const nextStep = () => { stepNo += 1; return stepNo }
+
   return (
     <div className="min-h-screen bg-canvas flex flex-col">
       <AppHeader title={isEdit ? '배정 수정' : isCopy ? '배정 복제' : '새 배정 만들기'} onBack={() => navigate('/admin')} />
 
-      <main className="flex-1 p-5 max-w-xl mx-auto w-full space-y-5">
-        <div>
-          <label className={labelClass}>응답 유형</label>
-          <div className="flex gap-2">
-            {[
-              { value: 'essay', label: '서술형 (지문 + 자유서술)' },
-              { value: 'essay_calculator', label: '서술형 평가-문항 (양식별 답변 + 채점)' },
-              { value: 'structured', label: '구조화된 보고서 (양식에 맞춰 항목별 작성)' }
-            ].map(opt => (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => !isEdit && handleResponseTypeChange(opt.value)}
-                disabled={isEdit}
-                className={`flex-1 rounded-xl border px-3 py-2.5 text-xs font-medium text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-                  responseType === opt.value ? 'border-indigo-400 bg-indigo-50 text-indigo-700' : 'border-gray-200 text-gray-500 hover:bg-gray-50'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-          {isEdit && <p className="mt-1.5 text-xs text-gray-400">학생 작성 기록의 일관성을 위해 배정 후에는 응답 유형을 바꿀 수 없습니다.</p>}
-        </div>
+      <main className="mx-auto grid w-full max-w-6xl flex-1 grid-cols-1 items-start gap-5 p-4 sm:p-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="space-y-4">
 
-        {responseType === 'essay_calculator' && (
-          <div className="-mt-2 space-y-2">
-            <p className="text-xs text-gray-400">구조화된 보고서와 같은 문항별 답변 양식이며(지문은 선택), 채점 기능이 제공됩니다.</p>
-            <div className="rounded-xl border border-gray-200 bg-white p-3.5">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={calculatorEnabled}
-                  onChange={e => setCalculatorEnabled(e.target.checked)}
-                  className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-300"
-                />
-                <span className="text-sm font-bold text-gray-800">🧮 공학용 계산기 제공</span>
-              </label>
-              <p className="mt-1.5 text-xs text-gray-400">켜면 학생 작성 화면 오른쪽에 공학용 계산기가 항상 표시됩니다(모바일/좁은 화면에서는 버튼으로 열고 닫습니다). 계산이 필요 없는 과목이면 꺼두세요.</p>
-            </div>
-          </div>
-        )}
-
-        {/* 대기실은 응답 유형과 무관하게 쓸 수 있다 — 계산기가 없는 배정이면 학생은 연습용
-            입력창만 보게 된다. */}
-        <div className="rounded-xl border border-gray-200 bg-white p-3.5">
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={waitingRoomEnabled}
-              onChange={e => setWaitingRoomEnabled(e.target.checked)}
-              className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-300"
-            />
-            <span className="text-sm font-bold text-gray-800">⏳ 평가 시작 전 준비 시간(대기실) 사용</span>
-          </label>
-          <p className="mt-1.5 text-xs text-gray-400">켜면 학생은 접속해도 문항이 보이지 않고, 연습용 입력창{responseType === 'essay_calculator' && calculatorEnabled ? '과 공학용 계산기' : ''}만 써볼 수 있습니다. 대시보드에서 "평가 시작"을 누르는 순간 모든 학생 화면에 문항이 나타납니다.</p>
-        </div>
-
-        {usesTemplate && (
-          <div>
-            <label className={labelClass}>{responseType === 'essay_calculator' ? '문항 세트 / 보고서 양식' : '보고서 양식'}</label>
-            {templates.length === 0 ? (
-              <p className="text-sm text-gray-400">활성화된 양식이 없습니다. 먼저 "서술형 문항 관리" 또는 "보고서 양식 관리"에서 만들어주세요.</p>
-            ) : (
-              <select className={inputClass} value={templateId} onChange={e => setTemplateId(e.target.value)} disabled={isEdit}>
-                {/* 서술형 평가-문항이면 문항 세트를 먼저 보여준다 — 두 종류 모두 같은 섹션 구조라
-                    어느 쪽을 골라도 동작은 같다. */}
-                {(responseType === 'essay_calculator' ? ['question_set', 'report'] : ['report', 'question_set']).map(kind => {
-                  const group = templates.filter(t => getTemplateKind(t) === kind)
-                  if (group.length === 0) return null
-                  const isQuestionSet = kind === TEMPLATE_KIND_QUESTION_SET
+          {/* ① 과제 종류 */}
+          {kindPicked && !kindOpen ? (
+            <StepCard n={1} compact>
+              <div className="flex flex-wrap items-center gap-3">
+                <p className="text-sm font-bold text-gray-900">과제 종류</p>
+                <span className="rounded-lg bg-indigo-50 px-2.5 py-1 text-sm font-bold text-indigo-700">{kindInfo.label}</span>
+                <span className="text-xs text-gray-500">{kindInfo.desc}</span>
+                {isEdit
+                  ? <span className="ml-auto text-xs text-gray-400" title="학생 작성 기록의 일관성을 위해 만든 뒤에는 바꿀 수 없습니다">🔒 바꿀 수 없음</span>
+                  : <button type="button" onClick={() => setKindOpen(true)} className="ml-auto text-sm font-medium text-indigo-600 hover:text-indigo-800">바꾸기</button>}
+              </div>
+            </StepCard>
+          ) : (
+            <StepCard n={1} title="과제 종류" sub="어떤 수업 활동인지 고르면, 거기에 맞는 설정만 보여요. 만든 뒤에는 바꿀 수 없어요.">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                {TASK_KINDS.map(k => {
+                  const active = kindPicked && kind === k.id
                   return (
-                    <optgroup key={kind} label={isQuestionSet ? '서술형 문항 세트' : '보고서 양식'}>
-                      {group.map(t => (
-                        <option key={t.id} value={t.id}>{t.title} ({t.sections?.length || 0}개 {isQuestionSet ? '문항' : '섹션'})</option>
-                      ))}
-                    </optgroup>
+                    <button
+                      key={k.id}
+                      type="button"
+                      onClick={() => handleKindPick(k)}
+                      className={`rounded-2xl border p-4 text-left transition-colors ${active ? 'border-2 border-indigo-500 bg-indigo-50' : 'border-gray-200 bg-white hover:border-indigo-300 hover:bg-indigo-50/40'}`}
+                    >
+                      <span className="text-xl" aria-hidden="true">{k.icon}</span>
+                      <p className={`mt-1.5 text-[15px] font-bold ${active ? 'text-indigo-800' : 'text-gray-900'}`}>{k.label}</p>
+                      <p className={`mt-1 text-xs leading-relaxed ${active ? 'text-indigo-700' : 'text-gray-500'}`}>{k.desc}</p>
+                    </button>
                   )
                 })}
-              </select>
-            )}
-          </div>
-        )}
-
-        <div>
-          <label className={labelClass}>
-            지문 선택{responseType !== 'essay' && ' (선택, 참고 자료로만 보여줍니다)'}
-          </label>
-          {passages.length === 0 ? (
-            <p className="text-sm text-gray-400">활성화된 지문이 없습니다.{responseType === 'essay' && ' 먼저 지문을 등록해주세요.'}</p>
-          ) : (
-            <select className={inputClass} value={passageId} onChange={e => setPassageId(e.target.value)} disabled={isEdit}>
-              {responseType !== 'essay' && <option value="">지문 없음</option>}
-              {passages.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
-            </select>
+              </div>
+            </StepCard>
           )}
-          {isEdit && <p className="mt-1.5 text-xs text-gray-400">학생 작성 기록의 일관성을 위해 배정된 지문은 변경할 수 없습니다.</p>}
-        </div>
 
-        <div className="rounded-xl border border-gray-200 bg-white p-3.5">
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={experimentEnabled}
-              onChange={e => setExperimentEnabled(e.target.checked)}
-              className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-300"
-            />
-            <span className="text-sm font-bold text-gray-800">🎥 실험 연결 (Motion Tracker 영상 분석)</span>
-          </label>
-          <p className="mt-1.5 text-xs text-gray-400">켜면 학생 작성 화면 위에 [실험 시작] 카드가 생깁니다. 학생이 Motion Tracker에서 분석을 마치고 "과제에 결과 제출"을 누르면 보고서 이미지·측정 데이터·회귀값이 이 배정에 자동으로 붙고, 대시보드에서 실험 완료 여부를 볼 수 있습니다.</p>
-          {experimentEnabled && (
-            <div className="mt-3 space-y-2">
-              <select className={inputClass} value={experimentMode} onChange={e => setExperimentMode(e.target.value)}>
-                {Object.entries(EXPERIMENT_MODES).map(([value, { label }]) => <option key={value} value={value}>{label}</option>)}
-              </select>
-              <label className="flex items-center gap-2 cursor-pointer text-sm text-gray-700">
-                <input
-                  type="checkbox"
-                  checked={experimentRequired}
-                  onChange={e => setExperimentRequired(e.target.checked)}
-                  className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-300"
-                />
-                실험 결과를 제출해야 보고서를 제출할 수 있음
-              </label>
-            </div>
-          )}
-        </div>
-
-        <div className="rounded-xl border border-gray-200 bg-white p-3.5">
-          <label className="flex items-center gap-2 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={dataEnabled}
-              onChange={e => setDataEnabled(e.target.checked)}
-              className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-300"
-            />
-            <span className="text-sm font-bold text-gray-800">📊 공동 데이터 수집 (모둠별 측정 → 학급 데이터)</span>
-          </label>
-          <p className="mt-1.5 text-xs text-gray-400">
-            켜면 모둠마다 맡은 조건의 측정값을 입력하고, 반 전체가 하나의 데이터표를 함께 씁니다. 모둠 편성·진행 현황·내려받기(CSV/XLSX)는
-            배정 대시보드의 '📊 공동 데이터'에서 합니다. 보고서 양식에 '📊 공동 데이터' 섹션을 넣으면 학급 데이터표가 보고서에 들어갑니다.
-          </p>
-          {dataEnabled && (
-            <div className="mt-3">
-              <DesignEditor design={dataDesign} onChange={setDataDesign} locked={isEdit} />
-            </div>
-          )}
-        </div>
-
-        <div>
-          <label className={labelClass}>배정 제목</label>
-          <input className={inputClass} value={title} onChange={e => setTitle(e.target.value)} placeholder="예: 2학기 서술형 수행평가 — 밀리컨 실험" />
-        </div>
-
-        <div>
-          <label className={labelClass}>마감일 (선택)</label>
-          <input type="date" className={inputClass} value={dueAtStr} onChange={e => setDueAtStr(e.target.value)} />
-        </div>
-
-        <div>
-          <label className={labelClass}>제한시간 (선택)</label>
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="number"
-              min="1"
-              className={`${inputClass} max-w-[120px]`}
-              value={timeLimitMinutes}
-              onChange={e => setTimeLimitMinutes(e.target.value)}
-              placeholder="없음"
-            />
-            <span className="text-sm text-gray-500">분</span>
-            {[30, 45, 50, 60].map(m => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => setTimeLimitMinutes(String(m))}
-                className={`rounded-lg border px-2.5 py-1 text-xs ${Number(timeLimitMinutes) === m ? 'border-indigo-400 bg-indigo-50 text-indigo-700' : 'border-gray-200 text-gray-500 hover:bg-gray-50'}`}
+          {showProgress && (
+            <>
+              {/* ② 내용 */}
+              <StepCard
+                n={nextStep()}
+                title="내용"
+                sub={kind === 'exam' ? '서술형 평가에는 문항 세트가 먼저 나와요.' : kind === 'report' ? '탐구·실험 보고서에는 보고서 양식이 먼저 나와요.' : '학생이 읽고 쓸 지문을 고르세요.'}
               >
-                {m}분
-              </button>
-            ))}
-            {timeLimitMinutes !== '' && (
-              <button type="button" onClick={() => setTimeLimitMinutes('')} className="text-xs text-gray-400 hover:text-gray-600 underline">
-                없음
-              </button>
-            )}
-          </div>
-          <p className="mt-1 text-xs text-gray-400">
-            {waitingRoomEnabled
-              ? '대시보드에서 "평가 시작"을 누른 순간부터 모든 학생이 같은 시간을 잽니다.'
-              : '학생마다 처음 들어온 순간부터 잽니다. 모두 같은 시각에 시작하려면 위의 "평가 시작 전 준비 시간(대기실)"을 켜세요.'}
-            {' '}학생 화면에 남은 시간이 표시되고, 시간이 끝나면 그때까지 쓴 내용으로 자동 제출됩니다. 진행 중에 바꾸면 학생 화면에 바로 반영됩니다.
-          </p>
-          {/* 화면 이탈 감지는 제한시간이 있는 평가에서만 작동한다(utils/focusGuard.js). */}
-          {timeLimitMinutes !== '' && experimentEnabled && (
-            <p className="mt-2 text-xs text-amber-600">실험 연결 과제에서는 화면 이탈 감지를 쓰지 않습니다 — 학생이 분석 앱에 다녀오는 시간이 모두 이탈로 잡히기 때문입니다.</p>
-          )}
-          {timeLimitMinutes !== '' && !experimentEnabled && (
-            <div className="mt-3 rounded-xl border border-gray-200 bg-white p-3.5">
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={focusGuardEnabled}
-                  onChange={e => setFocusGuardEnabled(e.target.checked)}
-                  className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-300"
-                />
-                <span className="text-sm font-bold text-gray-800">🚨 화면 이탈 감지 (평가 중 전체화면 사용)</span>
-              </label>
-              <p className="mt-1.5 text-xs text-gray-400">
-                학생이 평가를 시작할 때 전체화면으로 전환하고, 다른 탭·앱으로 이동하면 횟수와 시간을 기록해 대시보드에 바로 알립니다. 학생 화면에는 경고창이 뜹니다.
-                다른 탭을 원천 차단하려면 시험 전에 태블릿의 "화면 고정"(안드로이드) / "사용법 유도"(아이패드)를 켜도록 안내하세요 — 자세한 방법은 사용법 페이지 참고.
-              </p>
-            </div>
-          )}
-        </div>
-
-        {responseType === 'essay' && (
-          <div>
-            <label className={labelClass}>목표 분량 override (선택, 비우면 지문 기본값 사용)</label>
-            <input type="number" className={`${inputClass} max-w-[140px]`} value={wordLimit} onChange={e => setWordLimit(e.target.value)} placeholder="800" />
-          </div>
-        )}
-
-        {isEdit && (
-          <div>
-            <label className={labelClass}>배정 상태</label>
-            <select className={`${inputClass} max-w-[180px]`} value={status} onChange={e => setStatus(e.target.value)}>
-              <option value="open">진행 중</option>
-              <option value="closed">마감</option>
-            </select>
-          </div>
-        )}
-
-        {/* Classroom 연동은 새로 만들 때만 이 화면에서 설정한다. 기존 배정에 나중에 연결하는
-            것은 대시보드(AssignmentDashboard.jsx)에서 하며, 거기서도 예약 게시를 걸 수 있다. */}
-        {!isEdit && (
-          <div className="bg-white rounded-2xl border border-gray-200 p-4">
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={classroomEnabled}
-                onChange={e => setClassroomEnabled(e.target.checked)}
-                disabled={!hasClassroomConfig()}
-                className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-300"
-              />
-              <span className="text-sm font-bold text-gray-800">🎓 Google Classroom에도 게시</span>
-            </label>
-
-            {!hasClassroomConfig() ? (
-              <p className="mt-1.5 text-xs text-gray-400">VITE_GOOGLE_CLIENT_ID 환경변수가 설정되지 않아 Classroom 게시를 사용할 수 없습니다. 링크를 직접 공유해주세요.</p>
-            ) : classroomEnabled && (
-              <div className="mt-3 space-y-3">
-                {!courses ? (
-                  <button
-                    type="button"
-                    onClick={handleConnectClassroom}
-                    disabled={connecting}
-                    className="w-full py-2.5 rounded-xl border border-gray-200 text-sm font-medium hover:bg-gray-50 disabled:opacity-40"
-                  >
-                    {connecting ? '연결 중...' : 'Classroom 연결하기'}
-                  </button>
-                ) : courses.length === 0 ? (
-                  <p className="text-xs text-gray-400">담당 중인 활성 수업이 없습니다.</p>
-                ) : (
-                  <>
-                    <div>
-                      <label className={labelClass}>게시할 수업 (여러 개 선택 가능 — 같은 과제를 여러 반에 동시 배정)</label>
-                      <div className="space-y-1.5 max-h-48 overflow-y-auto rounded-xl border border-gray-200 p-2">
-                        {courses.map(c => (
-                          <label key={c.id} className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-gray-50 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={selectedCourseIds.includes(c.id)}
-                              onChange={() => toggleCourseSelected(c.id)}
-                              className="h-4 w-4 rounded border-gray-300 text-indigo-600 focus:ring-indigo-300"
-                            />
-                            {c.name}
-                          </label>
-                        ))}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  {usesTemplate && (
+                    <div className="sm:col-span-2">
+                      <label className={labelClass}>{kind === 'exam' ? '문항 세트' : '보고서 양식'}{isEdit && ' 🔒'}</label>
+                      {templates.length === 0 ? (
+                        <>
+                          <p className="text-sm text-gray-500">
+                            활성화된 양식이 없습니다. {kind === 'report'
+                              ? '예시에서 바로 만들 수 있어요.'
+                              : <>먼저 <a href="/admin/question-sets/new" className="text-indigo-600 underline">문항 세트를 만들어 주세요</a>.</>}
+                          </p>
+                          {kind === 'report' && !isEdit && (
+                            <button type="button" onClick={() => openTemplateSheet({ preset: 'dataInquiry' })} className="mt-1.5 rounded-lg border border-indigo-300 bg-white px-2.5 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-50">
+                              예시(공동 데이터 탐구 보고서)에서 만들기
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <select className={inputClass} value={templateId} onChange={e => setTemplateId(e.target.value)} disabled={isEdit}>
+                          {!template && <option value="">— 골라 주세요 —</option>}
+                          {[preferredTemplateKind, preferredTemplateKind === 'report' ? TEMPLATE_KIND_QUESTION_SET : 'report'].map(tk => {
+                            const group = listedTemplates.filter(t => getTemplateKind(t) === tk)
+                            if (!group.length) return null
+                            const isQs = tk === TEMPLATE_KIND_QUESTION_SET
+                            return (
+                              <optgroup key={tk} label={isQs ? '서술형 문항 세트' : '보고서 양식'}>
+                                {group.map(t => <option key={t.id} value={t.id}>{t.title} ({t.sections?.length || 0}개 {isQs ? '문항' : '섹션'})</option>)}
+                              </optgroup>
+                            )
+                          })}
+                        </select>
+                      )}
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                        {!isEdit && kind === 'report' && template && getTemplateKind(template) === 'report' && (
+                          <button type="button" onClick={() => openTemplateSheet()} className="rounded-lg border border-indigo-300 bg-white px-2.5 py-1 text-xs font-bold text-indigo-700 hover:bg-indigo-50">
+                            ✎ {draftTemplateIds.includes(template.id) ? '이 배정용 양식 고치기' : '이 배정용으로 고치기'}
+                          </button>
+                        )}
+                        {!isEdit && kind === 'report' && (
+                          <button type="button" onClick={() => openTemplateSheet({ preset: 'dataInquiry' })} className="text-xs text-indigo-600 underline hover:text-indigo-800">
+                            예시(공동 데이터 탐구 보고서)에서 새로 만들기
+                          </button>
+                        )}
+                        {!isEdit && hiddenTemplateCount > 0 && (
+                          <button type="button" onClick={() => setShowAllTemplates(true)} className="text-xs text-gray-500 underline hover:text-indigo-700">
+                            {kind === 'exam' ? '보고서 양식' : '문항 세트'}도 보기 ({hiddenTemplateCount})
+                          </button>
+                        )}
                       </div>
                     </div>
+                  )}
+                  <div className={usesTemplate ? '' : 'sm:col-span-2'}>
+                    <label className={labelClass}>{responseType === 'essay' ? '지문' : '참고 지문 (선택)'}{isEdit && ' 🔒'}</label>
+                    {passages.length === 0 ? (
+                      <p className="text-sm text-gray-500">활성화된 지문이 없습니다.{responseType === 'essay' && <> 먼저 <a href="/admin/passages/new" className="text-indigo-600 underline">지문을 등록</a>해 주세요.</>}</p>
+                    ) : (
+                      <select className={inputClass} value={passageId} onChange={e => setPassageId(e.target.value)} disabled={isEdit}>
+                        {responseType !== 'essay' && <option value="">없음</option>}
+                        {passages.map(p => <option key={p.id} value={p.id}>{p.title}</option>)}
+                      </select>
+                    )}
+                  </div>
+                  {responseType === 'essay' && (
                     <div>
-                      <label className={labelClass}>게시 시점</label>
-                      <div className="flex gap-2">
-                        {[['now', '지금 게시'], ['scheduled', '예약 게시']].map(([value, label]) => (
+                      <label className={labelClass}>목표 분량 (선택)</label>
+                      <input type="number" className={inputClass} value={wordLimit} onChange={e => setWordLimit(e.target.value)} placeholder="지문 기본값" />
+                    </div>
+                  )}
+                </div>
+
+                {template && sectionsOfTemplate.length > 0 && (
+                  <div className="mt-3 rounded-xl border border-dashed border-gray-300 p-3">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-xs font-bold text-gray-600">{kind === 'exam' ? '문항' : '양식'} 미리보기</span>
+                      <a
+                        href={getTemplateKind(template) === TEMPLATE_KIND_QUESTION_SET ? `/admin/question-sets/${template.id}/edit` : `/admin/templates/${template.id}/edit`}
+                        target="_blank" rel="noreferrer"
+                        className="text-xs text-indigo-600 hover:text-indigo-800"
+                      >
+                        편집 ↗
+                      </a>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {(template.description || template.descriptionHtml) && <Chip>{getTemplateKind(template) === TEMPLATE_KIND_QUESTION_SET ? '공통 안내' : '양식 설명'}</Chip>}
+                      {sectionsOfTemplate.map(s => (
+                        <Chip key={s.id} tone={s.type === 'dataset' ? 'green' : s.type === 'experiment' ? 'blue' : 'gray'}>
+                          {[s.groupLabel, s.heading].filter(Boolean).join(' · ') || '(제목 없음)'}
+                          {s.type === 'dataset' && ' · 공동 데이터(자동)'}
+                          {s.type === 'experiment' && ' · 실험 결과(자동)'}
+                          {Number(s.maxScore) > 0 && ` ${s.maxScore}점`}
+                        </Chip>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </StepCard>
+
+              {/* ③ 실험 데이터 (보고서) */}
+              {showExperimentStep && (
+                <StepCard n={nextStep()} title="실험 데이터" sub="보고서에 자동으로 들어갈 데이터를 어디서 가져올지 고르세요. 둘 다 켜도 돼요.">
+                  <div className="space-y-2.5">
+                    <ToggleCard
+                      checked={experimentEnabled}
+                      onChange={setExperimentEnabled}
+                      title="🎥 영상 분석 (Motion Tracker)"
+                      desc="학생이 각자 촬영한 영상을 분석해 궤적·그래프·회귀를 보고서에 붙여요."
+                    >
+                      <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        <select className={inputClass} value={experimentMode} onChange={e => setExperimentMode(e.target.value)}>
+                          {Object.entries(EXPERIMENT_MODES).map(([value, { label }]) => <option key={value} value={value}>{label}</option>)}
+                        </select>
+                        <label className="flex items-center gap-2 text-sm text-gray-700">
+                          <input type="checkbox" checked={experimentRequired} onChange={e => setExperimentRequired(e.target.checked)} className="h-4 w-4 rounded border-gray-300 text-indigo-600" />
+                          실험 결과를 내야 보고서 제출 가능
+                        </label>
+                      </div>
+                    </ToggleCard>
+                    <ToggleCard
+                      checked={dataEnabled}
+                      onChange={setDataEnabled}
+                      tone="green"
+                      title="📊 공동 데이터 수집"
+                      desc="모둠이 맡은 조건을 측정하고, 반 전체가 하나의 데이터표를 함께 써요."
+                      action={dataEnabled && (
+                        <button type="button" onClick={() => setDesignOpen(true)} className="rounded-xl border border-emerald-500 bg-white px-3.5 py-2 text-sm font-bold text-emerald-700 hover:bg-emerald-50">
+                          설계 편집
+                        </button>
+                      )}
+                    >
+                      {designStats?.errors ? (
+                        <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">설계에 고칠 곳이 {designStats.errors.length}개 있어요 — [설계 편집]에서 확인하세요.</p>
+                      ) : designStats && (
+                        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                          <Stat label="실험" value={designStats.d.title || '(이름 없음)'} />
+                          <Stat label="모둠 · 측정 행" value={`${designStats.d.teamCount}모둠 · ${designStats.rows}행`} />
+                          <Stat label="모둠별로 나눠 맡기" value={designStats.split} />
+                          <Stat label="모든 모둠이 재기" value={designStats.all} />
+                        </div>
+                      )}
+                    </ToggleCard>
+                  </div>
+                </StepCard>
+              )}
+
+              {/* 채점 안내 — 서술형 평가 (보고서 채점 분리는 다음 단계) */}
+              {kind === 'exam' && (
+                <StepCard n={nextStep()} title="채점" sub="서술형 평가는 문항 세트의 배점으로 채점해요.">
+                  <div className="flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 px-4 py-3">
+                    <span className="text-sm font-bold text-gray-800">배점·채점 사용</span>
+                    <span className="text-xs text-gray-500">
+                      {template ? `문항 배점 합계 ${scoreTotal}점${unscoredCount ? ` · 배점 없는 문항 ${unscoredCount}개` : ''}` : '문항 세트를 고르면 배점 합계가 보여요.'}
+                      {' '}· 대시보드와 재생 화면에서 문항별로 채점하고, 공개는 교사가 정해요.
+                    </span>
+                  </div>
+                </StepCard>
+              )}
+
+              {/* 진행 방식 */}
+              <StepCard
+                n={nextStep()}
+                title="진행 방식"
+                sub={kind === 'report' ? '보고서는 마감일만 정하면 돼요.' : '시험 운영에 필요한 설정이 모여 있어요.'}
+              >
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className={labelClass}>마감일 {kind !== 'report' && '(선택)'}</label>
+                    <input type="date" className={inputClass} value={dueAtStr} onChange={e => setDueAtStr(e.target.value)} />
+                  </div>
+                  {isEdit && (
+                    <div>
+                      <label className={labelClass}>배정 상태</label>
+                      <select className={inputClass} value={status} onChange={e => setStatus(e.target.value)}>
+                        <option value="open">진행 중</option>
+                        <option value="closed">마감</option>
+                      </select>
+                    </div>
+                  )}
+                </div>
+
+                {kind === 'report' && !advancedOpen && !hasTimeLimit && !waitingRoomEnabled ? (
+                  <button type="button" onClick={() => setAdvancedOpen(true)} className="mt-3 text-sm text-indigo-600 hover:text-indigo-800">
+                    ▸ 고급: 제한시간 · 대기실 (보고서에는 보통 쓰지 않아요)
+                  </button>
+                ) : (
+                  <div className="mt-3 space-y-2.5">
+                    <div className="rounded-xl border border-gray-200 px-4 py-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="mr-auto text-sm font-bold text-gray-800">⏱ 제한시간</span>
+                        {[30, 45, 50, 60].map(m => (
                           <button
-                            key={value}
+                            key={m}
                             type="button"
-                            onClick={() => setPublishMode(value)}
-                            className={`flex-1 rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
-                              publishMode === value ? 'border-indigo-400 bg-indigo-50 text-indigo-700' : 'border-gray-200 text-gray-500 hover:bg-gray-50'
-                            }`}
+                            onClick={() => setTimeLimitMinutes(String(m))}
+                            className={`rounded-full border px-3 py-1 text-xs ${Number(timeLimitMinutes) === m ? 'border-indigo-500 bg-indigo-50 font-bold text-indigo-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
                           >
-                            {label}
+                            {m}분
                           </button>
                         ))}
+                        <input type="number" min="1" className="w-20 rounded-lg border border-gray-200 px-2 py-1 text-xs" value={timeLimitMinutes} onChange={e => setTimeLimitMinutes(e.target.value)} placeholder="직접(분)" aria-label="제한시간(분)" />
+                        {hasTimeLimit && <button type="button" onClick={() => setTimeLimitMinutes('')} className="text-xs text-gray-400 underline hover:text-gray-600">없음</button>}
                       </div>
+                      <p className="mt-1.5 text-xs text-gray-500">
+                        {waitingRoomEnabled ? '"평가 시작"을 누른 순간부터 모든 학생이 같은 시간을 재요.' : '학생마다 처음 들어온 순간부터 재요.'}
+                        {' '}시간이 끝나면 그때까지 쓴 내용으로 자동 제출돼요. 진행 중에 바꾸면 학생 화면에 바로 반영돼요.
+                      </p>
                     </div>
-                    {publishMode === 'scheduled' && (
-                      <div>
-                        <label className={labelClass}>예약 게시 시각</label>
-                        <input
-                          type="datetime-local"
-                          className={inputClass}
-                          value={scheduledAtStr}
-                          min={nowForDatetimeLocal()}
-                          onChange={e => setScheduledAtStr(e.target.value)}
-                        />
-                        <p className="mt-1 text-xs text-gray-400">지정한 시각까지 Classroom에 초안으로만 남아있다가, 그 시각에 자동으로 학생들에게 공개됩니다.</p>
-                      </div>
+                    <ToggleCard
+                      checked={waitingRoomEnabled}
+                      onChange={setWaitingRoomEnabled}
+                      title="⏳ 대기실 (평가 시작 전 준비 시간)"
+                      desc={`접속해도 문항이 안 보이고 연습 입력창${kind === 'exam' && calculatorEnabled ? '과 계산기' : ''}만 써요. 대시보드에서 "평가 시작"을 누르면 열려요.`}
+                    />
+                    {!experimentEnabled && (
+                      <ToggleCard
+                        checked={focusGuardEnabled}
+                        onChange={setFocusGuardEnabled}
+                        disabled={!hasTimeLimit}
+                        title="🚨 화면 이탈 감지"
+                        desc={hasTimeLimit
+                          ? '평가를 시작할 때 전체화면으로 바꾸고, 다른 탭·앱으로 나가면 횟수와 시간을 기록해 대시보드에 알려요.'
+                          : '제한시간을 정하면 쓸 수 있어요.'}
+                      />
                     )}
-                  </>
+                    {kind === 'exam' && (
+                      <ToggleCard
+                        checked={calculatorEnabled}
+                        onChange={setCalculatorEnabled}
+                        title="🧮 공학용 계산기"
+                        desc="학생 화면 옆에 계산기를 띄워요(좁은 화면에서는 버튼으로 열고 닫아요). 대기실에서도 연습할 수 있어요."
+                      />
+                    )}
+                  </div>
                 )}
-                {classroomError && <p className="text-xs text-red-500">{classroomError}</p>}
-              </div>
+              </StepCard>
+
+              {/* 게시 */}
+              <StepCard n={nextStep()} title="게시" sub={isEdit ? '제목' : '제목과 Google Classroom 게시'}>
+                <label className={labelClass}>배정 제목</label>
+                <input className={inputClass} value={title} onChange={e => setTitle(e.target.value)} placeholder={kind === 'report' ? '예: 단진자 공동 실험 보고서' : '예: 2학기 서술형 평가 — 전기장과 축전기'} />
+
+                {/* Classroom 연동은 새로 만들 때만 이 화면에서 설정한다. 기존 배정에 나중에 연결하는
+                    것은 대시보드(AssignmentDashboard.jsx)에서 하며, 거기서도 예약 게시를 걸 수 있다. */}
+                {!isEdit && (
+                  <div className="mt-3">
+                    <ToggleCard
+                      checked={classroomEnabled}
+                      onChange={setClassroomEnabled}
+                      disabled={!hasClassroomConfig()}
+                      title="🎓 Google Classroom에도 게시"
+                      desc={hasClassroomConfig() ? '같은 과제를 여러 반에 동시에 게시할 수 있어요.' : 'VITE_GOOGLE_CLIENT_ID가 설정되지 않아 쓸 수 없어요. 링크를 직접 공유해 주세요.'}
+                    >
+                      <div className="mt-3 space-y-3">
+                        {!courses ? (
+                          <button type="button" onClick={handleConnectClassroom} disabled={connecting} className="w-full rounded-xl border border-gray-200 py-2.5 text-sm font-medium hover:bg-gray-50 disabled:opacity-40">
+                            {connecting ? '연결 중…' : 'Classroom 연결하기'}
+                          </button>
+                        ) : courses.length === 0 ? (
+                          <p className="text-xs text-gray-500">담당 중인 활성 수업이 없습니다.</p>
+                        ) : (
+                          <>
+                            <div className="flex flex-wrap gap-2">
+                              {courses.map(c => {
+                                const on = selectedCourseIds.includes(c.id)
+                                return (
+                                  <label key={c.id} className={`flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm ${on ? 'border-indigo-500 bg-indigo-50 text-indigo-800' : 'border-gray-200 text-gray-700 hover:bg-gray-50'}`}>
+                                    <input type="checkbox" checked={on} onChange={() => toggleCourseSelected(c.id)} className="h-4 w-4 rounded border-gray-300 text-indigo-600" />
+                                    {c.name}
+                                  </label>
+                                )
+                              })}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              {[['now', '지금 게시'], ['scheduled', '예약 게시']].map(([value, label]) => (
+                                <button
+                                  key={value}
+                                  type="button"
+                                  onClick={() => setPublishMode(value)}
+                                  className={`rounded-full border px-3.5 py-1.5 text-xs font-medium ${publishMode === value ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
+                                >
+                                  {label}
+                                </button>
+                              ))}
+                              {publishMode === 'scheduled' && (
+                                <input type="datetime-local" className="rounded-lg border border-gray-200 px-2 py-1.5 text-sm" value={scheduledAtStr} min={nowForDatetimeLocal()} onChange={e => setScheduledAtStr(e.target.value)} aria-label="예약 게시 시각" />
+                              )}
+                            </div>
+                            {publishMode === 'scheduled' && <p className="text-xs text-gray-500">그 시각까지 Classroom에 초안으로 있다가 자동으로 학생들에게 공개돼요.</p>}
+                          </>
+                        )}
+                        {classroomError && <p className="text-xs text-red-500">{classroomError}</p>}
+                      </div>
+                    </ToggleCard>
+                  </div>
+                )}
+              </StepCard>
+
+              <button
+                onClick={handleSave}
+                disabled={!canSave}
+                className="w-full rounded-xl bg-indigo-600 py-3 text-sm font-bold text-white transition-colors hover:bg-indigo-700 disabled:opacity-40 lg:hidden"
+              >
+                {saveLabel}
+              </button>
+            </>
+          )}
+        </div>
+
+        {/* 요약 패널 */}
+        <aside className="space-y-3 lg:sticky lg:top-20">
+          <div className="rounded-2xl border border-gray-200 bg-white p-4">
+            <p className="text-xs font-bold text-gray-500">요약</p>
+            {kindPicked ? (
+              <>
+                <p className="mb-3 mt-0.5 text-[17px] font-bold text-gray-900">{kindInfo.icon} {kindInfo.label}</p>
+                <dl className="grid grid-cols-[84px_minmax(0,1fr)] gap-y-1.5 text-[13px]">
+                  {usesTemplate && <SummaryRow label={kind === 'exam' ? '문항' : '양식'} value={template ? `${template.title} (${sectionsOfTemplate.length})` : '—'} />}
+                  {(responseType === 'essay' || passageId) && <SummaryRow label="지문" value={passages.find(p => p.id === passageId)?.title || '—'} />}
+                  {showExperimentStep && (
+                    <SummaryRow
+                      label="실험 데이터"
+                      value={[experimentEnabled && '영상 분석', dataEnabled && (designStats?.rows ? `공동 데이터 · ${designStats.d.teamCount}모둠 ${designStats.rows}행` : '공동 데이터')].filter(Boolean).join(' + ') || '없음'}
+                    />
+                  )}
+                  {kind === 'exam' && <SummaryRow label="채점" value={template ? `${scoreTotal}점` : '—'} />}
+                  <SummaryRow label="시간" value={hasTimeLimit ? `${timeLimitMinutes}분${waitingRoomEnabled ? ' · 대기실에서 함께 시작' : ''}` : (waitingRoomEnabled ? '대기실 · 제한 없음' : '제한 없음')} />
+                  {kind !== 'report' && hasTimeLimit && !experimentEnabled && <SummaryRow label="감독" value={focusGuardEnabled ? '화면 이탈 감지' : '없음'} />}
+                  {kind === 'exam' && calculatorEnabled && <SummaryRow label="도구" value="공학용 계산기" />}
+                  <SummaryRow label="마감" value={dueAtStr ? new Date(`${dueAtStr}T00:00:00`).toLocaleDateString('ko-KR', { month: 'long', day: 'numeric', weekday: 'short' }) : '없음'} />
+                  {!isEdit && <SummaryRow label="게시" value={classroomEnabled && selectedCourseIds.length ? `Classroom ${selectedCourseIds.length}개 반 · ${publishMode === 'now' ? '지금' : '예약'}` : '링크로 공유'} />}
+                </dl>
+              </>
+            ) : (
+              <p className="mt-1 text-sm text-gray-500">왼쪽에서 과제 종류를 고르세요.</p>
             )}
+            <button
+              onClick={handleSave}
+              disabled={!canSave}
+              className="mt-4 hidden w-full rounded-xl bg-indigo-600 py-2.5 text-sm font-bold text-white transition-colors hover:bg-indigo-700 disabled:opacity-40 lg:block"
+            >
+              {saveLabel}
+            </button>
+          </div>
+
+          {checks.length > 0 && (
+            <div className="rounded-2xl border border-gray-200 bg-white p-4">
+              <p className="mb-2 text-xs font-bold text-gray-500">설정 확인</p>
+              <ul className="space-y-2 text-[13px]">
+                {checks.map((c, i) => (
+                  <li
+                    key={i}
+                    className={c.level === 'warn' ? 'rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900'
+                      : c.level === 'info' ? 'rounded-lg bg-gray-50 px-3 py-2 text-gray-700'
+                      : 'flex gap-2 text-emerald-800'}
+                  >
+                    {c.level === 'ok' && <span aria-hidden="true">✓</span>}
+                    <span>{c.text}</span>
+                    {c.link && <a href={c.link} target="_blank" rel="noreferrer" className="ml-1 font-semibold underline">{c.linkText} ↗</a>}
+                    {c.action && (
+                      <button type="button" onClick={c.action.onClick} className="mt-1.5 block rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-xs font-bold text-amber-900 hover:bg-amber-100">
+                        {c.action.label}
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </aside>
+      </main>
+
+      {templateSheet && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/40" onClick={() => !templateSaving && setTemplateSheet(null)}>
+          <div className="flex h-full w-full max-w-4xl flex-col bg-canvas shadow-2xl" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center gap-3 border-b border-gray-200 bg-white px-5 py-4">
+              <div>
+                <p className="text-lg font-bold text-gray-900">{templateSheet.editingId ? '이 배정용 양식 고치기' : templateSheet.fromPreset ? '예시에서 보고서 양식 만들기' : '이 배정용으로 고치기'}</p>
+                <p className="text-xs text-gray-500">
+                  {templateSheet.editingId
+                    ? '이 배정을 위해 만든 양식이에요. 고친 내용이 이 양식에 바로 저장돼요.'
+                    : '저장하면 새 양식으로 만들어져 이 배정에 연결돼요. 원래 양식은 그대로 남아요.'}
+                </p>
+              </div>
+              <button type="button" onClick={() => setTemplateSheet(null)} disabled={templateSaving} className="ml-auto text-2xl leading-none text-gray-400 hover:text-gray-700" aria-label="닫기">×</button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5">
+              <ReportTemplateForm
+                form={templateSheet.form}
+                setForm={updater => setTemplateSheet(prev => ({ ...prev, form: typeof updater === 'function' ? updater(prev.form) : updater }))}
+                titlePlaceholder="예: 단진자 공동 실험 보고서"
+                descriptionAction={dataEnabled && (
+                  <button type="button" onClick={fillOverviewFromDesign} className="mt-1.5 rounded-lg border border-emerald-400 bg-white px-2.5 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-50">
+                    📊 설계에서 실험 개요 채우기
+                  </button>
+                )}
+              />
+            </div>
+            <div className="flex justify-end gap-2 border-t border-gray-200 bg-white px-5 py-3">
+              <button type="button" onClick={() => setTemplateSheet(null)} disabled={templateSaving} className="rounded-xl border border-gray-200 px-5 py-2.5 text-sm text-gray-600 hover:bg-gray-50">취소</button>
+              <button type="button" onClick={saveTemplateSheet} disabled={templateSaving} className="rounded-xl bg-indigo-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-40">
+                {templateSaving ? '저장 중…' : templateSheet.editingId ? '저장' : '새 양식으로 저장하고 연결'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {designOpen && (
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/40" onClick={() => setDesignOpen(false)}>
+          <div className="flex h-full w-full max-w-4xl flex-col bg-white shadow-2xl" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center gap-3 border-b border-gray-200 px-5 py-4">
+              <div>
+                <p className="text-lg font-bold text-gray-900">공동 데이터 설계</p>
+                <p className="text-xs text-gray-500">어떤 실험이든 같은 틀: 변수와 역할을 정하면 배정표와 학생 입력 화면이 만들어져요.</p>
+              </div>
+              <button type="button" onClick={() => setDesignOpen(false)} className="ml-auto text-2xl leading-none text-gray-400 hover:text-gray-700" aria-label="닫기">×</button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-5">
+              <DesignEditor design={dataDesign} onChange={setDataDesign} locked={isEdit} />
+            </div>
+            <div className="flex justify-end gap-2 border-t border-gray-200 px-5 py-3">
+              <button type="button" onClick={() => setDesignOpen(false)} className="rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700">
+                완료
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── 과제 종류 — 저장 형식(responseType)은 그대로, 화면에서만 목적별로 보여 준다 ──
+const TASK_KINDS = [
+  { id: 'exam', type: 'essay_calculator', icon: '📝', label: '서술형 평가', desc: '시험. 문항 세트, 제한시간·대기실·이탈 감지, 채점' },
+  { id: 'report', type: 'structured', icon: '🔬', label: '탐구·실험 보고서', desc: '보고서 양식 + 실험 데이터(영상 분석·공동 데이터), 마감일' },
+  { id: 'essay', type: 'essay', icon: '✍️', label: '지문 논술', desc: '지문을 읽고 한 칸에 자유 서술, 목표 분량' }
+]
+const KIND_BY_TYPE = { essay_calculator: 'exam', structured: 'report', essay: 'essay' }
+
+function StepCard({ n, title, sub, compact = false, children }) {
+  return (
+    <section className={`rounded-2xl border border-gray-200 bg-white ${compact ? 'px-5 py-3.5' : 'p-5'}`}>
+      <div className={`flex items-start gap-3 ${compact ? '' : 'mb-4'}`}>
+        <span className={`flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-[13px] font-bold ${compact ? 'bg-indigo-100 text-indigo-700' : 'bg-indigo-600 text-white'}`}>{n}</span>
+        {compact ? <div className="min-w-0 flex-1 pt-0.5">{children}</div> : (
+          <div className="min-w-0">
+            <h2 className="text-base font-bold text-gray-900">{title}</h2>
+            {sub && <p className="text-xs text-gray-500">{sub}</p>}
           </div>
         )}
+      </div>
+      {!compact && children}
+    </section>
+  )
+}
 
-        <button
-          onClick={handleSave}
-          disabled={saving || publishing || (responseType === 'essay' && passages.length === 0) || (usesTemplate && templates.length === 0)}
-          className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold disabled:opacity-40 transition-colors"
-        >
-          {publishing ? 'Classroom에 게시 중...' : saving ? '저장 중...' : isEdit ? '변경 사항 저장' : '배정 저장'}
-        </button>
-      </main>
+function ToggleCard({ checked, onChange, title, desc, disabled = false, tone = 'indigo', action = null, children = null }) {
+  const onStyle = tone === 'green' ? 'border-2 border-emerald-500 bg-emerald-50/60' : 'border-2 border-indigo-400 bg-indigo-50/50'
+  return (
+    <div className={`rounded-xl px-4 py-3 ${checked && !disabled ? onStyle : 'border border-gray-200'} ${disabled ? 'opacity-60' : ''}`}>
+      <div className="flex items-center gap-3">
+        <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+          <span className="relative inline-flex flex-shrink-0">
+            <input type="checkbox" className="peer sr-only" checked={checked && !disabled} disabled={disabled} onChange={e => onChange(e.target.checked)} />
+            <span className={`h-6 w-10 rounded-full transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-indigo-300 ${checked && !disabled ? (tone === 'green' ? 'bg-emerald-600' : 'bg-indigo-600') : 'bg-gray-300'}`} />
+            <span className={`absolute top-[3px] h-[18px] w-[18px] rounded-full bg-white transition-all ${checked && !disabled ? 'left-[19px]' : 'left-[3px]'}`} />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-sm font-bold text-gray-900">{title}</span>
+            {desc && <span className="block text-xs text-gray-500">{desc}</span>}
+          </span>
+        </label>
+        {action}
+      </div>
+      {checked && !disabled && children}
     </div>
+  )
+}
+
+function Chip({ tone = 'gray', children }) {
+  const style = tone === 'green' ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+    : tone === 'blue' ? 'border-sky-200 bg-sky-50 text-sky-800'
+    : 'border-gray-200 bg-gray-50 text-gray-700'
+  return <span className={`rounded-full border px-2.5 py-1 text-xs ${style}`}>{children}</span>
+}
+
+function Stat({ label, value }) {
+  return (
+    <div className="rounded-lg bg-white px-3 py-2">
+      <p className="text-[11px] text-gray-500">{label}</p>
+      <p className="truncate text-sm font-bold text-gray-900" title={value}>{value}</p>
+    </div>
+  )
+}
+
+function SummaryRow({ label, value }) {
+  return (
+    <>
+      <dt className="text-gray-500">{label}</dt>
+      <dd className="m-0 text-gray-900">{value}</dd>
+    </>
   )
 }
