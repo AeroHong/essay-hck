@@ -7,7 +7,8 @@ import { hasClassroomConfig, signInToClassroom, listMyCourses, createCourseWork,
 import { nowForDatetimeLocal } from '../../utils/datetimeLocal.js'
 import { EXPERIMENT_MODES } from '../../services/experiments.js'
 import AppHeader from '../../components/brand/AppHeader.jsx'
-import DesignEditor, { normalizeDesign, toEditorDesign } from '../../components/data/DesignEditor.jsx'
+import { normalizeDesign, toEditorDesign } from '../../components/data/DesignEditor.jsx'
+import DesignSheet from '../../components/data/DesignSheet.jsx'
 import { DESIGN_PRESETS, validateDesign, planRowCount, designOverviewText } from '../../utils/dataCollection.js'
 import ReportTemplateForm, { toEditorForm, formToTemplate, addAutoSectionGroup } from '../../components/templates/ReportTemplateForm.jsx'
 import { REPORT_TEMPLATE_PRESETS } from '../../utils/templatePresets.js'
@@ -911,25 +912,7 @@ export default function AssignmentEditor() {
       )}
 
       {designOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/40" onClick={() => setDesignOpen(false)}>
-          <div className="flex h-full w-full max-w-4xl flex-col bg-white shadow-2xl" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center gap-3 border-b border-gray-200 px-5 py-4">
-              <div>
-                <p className="text-lg font-bold text-gray-900">공동 데이터 설계</p>
-                <p className="text-xs text-gray-500">어떤 실험이든 같은 틀: 변수와 역할을 정하면 배정표와 학생 입력 화면이 만들어져요.</p>
-              </div>
-              <button type="button" onClick={() => setDesignOpen(false)} className="ml-auto text-2xl leading-none text-gray-400 hover:text-gray-700" aria-label="닫기">×</button>
-            </div>
-            <div className="flex-1 overflow-y-auto p-5">
-              <DesignEditor design={dataDesign} onChange={setDataDesign} locked={isEdit} />
-            </div>
-            <div className="flex justify-end gap-2 border-t border-gray-200 px-5 py-3">
-              <button type="button" onClick={() => setDesignOpen(false)} className="rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700">
-                완료
-              </button>
-            </div>
-          </div>
-        </div>
+        <DesignSheet design={dataDesign} onChange={setDataDesign} onClose={() => setDesignOpen(false)} locked={isEdit} />
       )}
     </div>
   )

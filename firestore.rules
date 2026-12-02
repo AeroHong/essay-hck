@@ -203,6 +203,17 @@ service cloud.firestore {
       }
     }
 
+    // 내 실험 설계(services/dataDesigns.js) — 공동 데이터 수집 설계를 저장해 다른 배정에서 다시 쓴다.
+    // 만든 교사만 읽고 고친다(학생은 배정 문서에 복사된 설계만 본다). 목록은 where('createdBy','==',본인uid)로.
+    match /essayDataDesigns/{id} {
+      allow read: if request.auth != null && (isAdmin() || resource.data.createdBy == request.auth.uid);
+      allow create: if request.auth != null && isEssayStaff() &&
+        request.resource.data.createdBy == request.auth.uid;
+      allow update: if request.auth != null && resource.data.createdBy == request.auth.uid &&
+        request.resource.data.createdBy == request.auth.uid;
+      allow delete: if request.auth != null && (isAdmin() || resource.data.createdBy == request.auth.uid);
+    }
+
     function validDataRowWrite(setId, rowId) {
       let data = request.resource.data;
       let dataSet = get(/databases/$(database)/documents/essayDataSets/$(setId)).data;
