@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { subscribeDataSets } from '../services/dataSets.js'
 import { findMember } from '../utils/dataCollection.js'
 import { splitStudentIdentity } from '../utils/studentIdentity.js'
+import { emailHash } from '../utils/emailHash.js'
 
 /**
  * 학생 본인의 공동 데이터 자리(반·모둠) — 데이터 세트들의 모둠 명단에서 학번(없으면 이름)으로 찾고,
@@ -15,13 +16,21 @@ export function useMyDataPlacement(assignmentId, user, userInfo) {
     try { return JSON.parse(localStorage.getItem(choiceKey) || 'null') } catch { return null }
   })
 
+  // Classroom 명단으로 만든 반은 이메일 해시로 찾는다(이름 형식과 상관없이 정확)
+  const [myHash, setMyHash] = useState('')
+  useEffect(() => {
+    let alive = true
+    emailHash(user?.email).then(h => { if (alive) setMyHash(h) }).catch(() => {})
+    return () => { alive = false }
+  }, [user?.email])
+
   useEffect(() => subscribeDataSets(assignmentId, list => setSets(list || [])), [assignmentId])
 
   const displayName = userInfo?.name || user?.displayName || ''
   const me = useMemo(() => {
     const { studentNo, name } = splitStudentIdentity(displayName)
-    return { no: studentNo, name, displayName }
-  }, [displayName])
+    return { no: studentNo, name, displayName, emailHash: myHash }
+  }, [displayName, myHash])
 
   const placement = useMemo(() => {
     if (!sets) return null

@@ -2,7 +2,8 @@ import { describe, it, expect } from 'vitest'
 import {
   DESIGN_PRESETS, cloneDesign, validateDesign, teamAssignments, planRows, planRowCount,
   parseFormula, evalFormula, rowValues, parseMeasureInput, textToRows, parseRosterRows,
-  snakeGroups, findMember, buildExportTable, tableToCsv, formatCond, designOverviewText
+  snakeGroups, findMember, buildExportTable, tableToCsv, formatCond, designOverviewText,
+  mergeRosterMembers, regroupMembers
 } from './dataCollection.js'
 
 const pendulum = () => cloneDesign(DESIGN_PRESETS.pendulum.design)
@@ -186,5 +187,57 @@ describe('내보내기', () => {
     expect(csv.startsWith('﻿')).toBe(true)
     expect(csv.slice(1).split('\r\n')[0]).toBe('row_id,team,trial,길이 (m) [L],질량 (g) [m],초기각 (°) [θ],잰 주기 수 (회) [N],10주기 시간 (s) [t],주기 (s) [T],주기의 제곱 (s²) [T2],status')
     expect(tableToCsv({ columns: [{ key: 'a', header: 'a' }], rows: [{ a: '=1+1' }] })).toContain("'=1+1")
+  })
+})
+
+describe('Classroom 명단 연동', () => {
+  it('이메일 해시: 대소문자·공백 무시, 이메일이 드러나지 않음', async () => {
+    const { emailHash } = await import('./emailHash.js')
+    const a = await emailHash(' Kim@School.kr ')
+    expect(a).toBe(await emailHash('kim@school.kr'))
+    expect(a).toMatch(/^[0-9a-f]{24}$/)
+    expect(a).not.toContain('kim')
+    expect(await emailHash('')).toBe('')
+  })
+
+  it('명단 합치기: 새 학생 추가, 기존 모둠 유지, 붙여넣은 항목 물려받기, 빠진 학생 표시', () => {
+    const members = {
+      'h:aaa': { no: '10101', name: '김가온', team: 3, emailHash: 'aaa', source: 'classroom' },
+      'h:old': { no: '10199', name: '전학생', team: 2, emailHash: 'old', source: 'classroom' },
+      10102: { no: '10102', name: '이나래', team: 5 }
+    }
+    const { members: next, added, missing } = mergeRosterMembers(members, [
+      { emailHash: 'aaa', displayName: '10101 김가온' },
+      { emailHash: 'bbb', displayName: '10102 이나래' },
+      { emailHash: 'ccc', displayName: '박다솜(10103)' }
+    ])
+    expect(next['h:aaa'].team).toBe(3)
+    expect(next['h:bbb']).toMatchObject({ no: '10102', name: '이나래', team: 5, emailHash: 'bbb' })
+    expect(next['10102']).toBeUndefined()
+    expect(next['h:ccc']).toMatchObject({ no: '10103', name: '박다솜', team: null })
+    expect(next['h:old'].missing).toBe(true)
+    expect(added).toBe(1)
+    expect(missing).toBe(1)
+  })
+
+  it('본인 찾기: 이메일 해시가 학번보다 먼저', () => {
+    const members = { 'h:x': { no: '10101', name: '김가온', team: 4, emailHash: 'x' }, 10101: { no: '10101', name: '다른', team: 1 } }
+    expect(findMember(members, { emailHash: 'x', no: '10101', name: '' }).team).toBe(4)
+  })
+
+  it('성적으로 다시 나누기: 명단 학생과 맞추고, 못 맞춘 행은 따로', () => {
+    const members = {
+      'h:a': { no: '10101', name: '가', team: null }, 'h:b': { no: '10102', name: '나', team: null },
+      'h:c': { no: '10103', name: '다', team: null }, 'h:d': { no: '10104', name: '라', team: null },
+      'h:z': { no: '10199', name: '전학', team: 1, missing: true }
+    }
+    const rows = [{ no: '10101', name: '가', score: 60 }, { no: '10102', name: '나', score: 90 }, { no: '10103', name: '다', score: 80 }, { no: '10104', name: '라', score: 70 }, { no: '20101', name: '없음', score: 99 }]
+    const { teams, unmatchedRows, matched } = regroupMembers(members, rows, 2, 'score')
+    expect(matched).toBe(4)
+    expect(unmatchedRows.map(r => r.no)).toEqual(['20101'])
+    expect(teams).toEqual({ 'h:b': 1, 'h:c': 2, 'h:d': 2, 'h:a': 1 })
+    expect('h:z' in teams).toBe(false)
+    const byOrder = regroupMembers(members, [], 2, 'order').teams
+    expect(byOrder).toEqual({ 'h:a': 1, 'h:b': 2, 'h:c': 1, 'h:d': 2 })
   })
 })

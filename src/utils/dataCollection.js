@@ -548,6 +548,11 @@ export function memberKey(m) {
  */
 export function findMember(members, me) {
   const list = Object.entries(members || {})
+  // Classroom 명단으로 만든 반은 로그인 계정(이메일 해시)이 가장 정확하다 — 이름 형식과 상관없이 맞는다.
+  if (me.emailHash) {
+    const hit = list.find(([, m]) => m.emailHash && m.emailHash === me.emailHash)
+    if (hit) return { key: hit[0], ...hit[1] }
+  }
   if (me.no) {
     const hit = list.find(([, m]) => m.no && m.no === me.no)
     if (hit) return { key: hit[0], ...hit[1] }
@@ -557,6 +562,93 @@ export function findMember(members, me) {
     if (hits.length === 1) return { key: hits[0][0], ...hits[0][1] }
   }
   return null
+}
+
+/** "10101 김가온" 같은 표시 이름 → { no, name } (studentIdentity.js와 같은 규칙의 간단판: 앞뒤 숫자 3~10자리) */
+function splitNoName(raw) {
+  const text = String(raw || '').trim()
+  const lead = text.match(/^[[(]?\s*(\d{3,10})\s*[\])]?\s*[-_.·,:]?\s*(.+)$/)
+  if (lead) return { no: lead[1], name: lead[2].trim() }
+  const trail = text.match(/^(.+?)\s*[-_.·,:]?\s*[[(]?\s*(\d{3,10})\s*[\])]?$/)
+  if (trail) return { no: trail[2], name: trail[1].trim() }
+  return { no: '', name: text }
+}
+
+/**
+ * Classroom 명단을 반의 모둠 명단에 합친다 — 기존 편성(모둠 번호)은 지킨다.
+ * - 이미 있는 학생(같은 이메일 해시)은 이름·학번만 새로 고치고 모둠은 그대로
+ * - 예전에 붙여 넣어 만든 항목(해시 없음)과 학번·이름이 같으면 그 모둠을 물려받고 옛 항목은 지운다
+ * - 새로 들어온 학생은 모둠 없음, Classroom에서 빠진 학생은 missing 표시(교사가 확인 후 삭제)
+ * @param {Record<string, object>} members 지금 명단
+ * @param {Array<{emailHash: string, displayName: string}>} roster Classroom 학생(이메일은 해시로)
+ * @returns {{members: Record<string, object>, added: number, missing: number}}
+ */
+export function mergeRosterMembers(members, roster) {
+  const next = { ...(members || {}) }
+  const seen = new Set()
+  let added = 0
+  for (const s of roster) {
+    if (!s.emailHash) continue
+    const key = `h:${s.emailHash}`
+    seen.add(key)
+    const { no, name } = splitNoName(s.displayName)
+    if (next[key]) {
+      next[key] = { ...next[key], no, name, missing: false }
+      continue
+    }
+    // 붙여 넣어 만든 옛 항목과 같은 사람이면 모둠을 물려받는다
+    const oldKey = Object.keys(next).find(k => !next[k].emailHash && ((no && next[k].no === no) || (!no && next[k].name === name)))
+    const team = oldKey ? next[oldKey].team ?? null : null
+    if (oldKey) delete next[oldKey]
+    else added += 1
+    next[key] = { no, name, team, emailHash: s.emailHash, source: 'classroom', missing: false }
+  }
+  let missing = 0
+  for (const [k, m] of Object.entries(next)) {
+    if (m.source === 'classroom' && !seen.has(k)) {
+      next[k] = { ...m, missing: true }
+      missing += 1
+    }
+  }
+  return { members: next, added, missing }
+}
+
+/**
+ * 성적 표(parseRosterRows 결과)를 지금 명단 학생과 맞춰 모둠을 새로 나눈다(명단에 있는 학생만).
+ * 학번이 같으면 그 학생, 학번이 없으면 이름이 같은 학생(한 명일 때만). 점수는 계산에만 쓰고 저장하지 않는다.
+ * @param {Record<string, object>} members
+ * @param {Array<{no, name, score, team}>} rows 성적(또는 모둠) 표 — 빈 배열이면 학번 순 차례대로
+ * @param {number} teamCount
+ * @param {'score'|'file'|'order'} mode
+ * @returns {{teams: Record<string, number|null>, unmatchedRows: Array, matched: number}}
+ */
+export function regroupMembers(members, rows, teamCount, mode) {
+  const entries = Object.entries(members || {}).filter(([, m]) => !m.missing)
+  const rowFor = {}
+  const unmatchedRows = []
+  for (const r of rows || []) {
+    let hit = r.no ? entries.find(([, m]) => m.no && m.no === r.no) : null
+    if (!hit && r.name) {
+      const byName = entries.filter(([, m]) => m.name === r.name)
+      if (byName.length === 1) hit = byName[0]
+    }
+    if (hit) rowFor[hit[0]] = r
+    else unmatchedRows.push(r)
+  }
+  const teams = {}
+  if (mode === 'file') {
+    for (const [k] of entries) {
+      const t = rowFor[k]?.team
+      teams[k] = t && t <= teamCount ? t : null
+    }
+  } else {
+    const students = entries
+      .map(([k, m]) => ({ no: m.no || '', name: k, score: mode === 'score' ? rowFor[k]?.score ?? null : null, sortNo: m.no || '' }))
+      .sort((a, b) => a.sortNo.localeCompare(b.sortNo, 'ko', { numeric: true }))
+    // snakeGroups는 name을 그대로 돌려주므로 키를 name 자리에 실어 보낸다
+    for (const s of snakeGroups(students, teamCount)) teams[s.name] = s.team
+  }
+  return { teams, unmatchedRows, matched: Object.keys(rowFor).length }
 }
 
 // ─── 내보내기 ────────────────────────────────────────────────

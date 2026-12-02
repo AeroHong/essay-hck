@@ -46,7 +46,7 @@ export default function DataEntryPage() {
   }
 
   const { set, team } = placement
-  const teammates = Object.values(set.members || {}).filter(m => m.team === team)
+  const teammates = Object.values(set.members || {}).filter(m => m.team === team && !m.missing)
 
   return (
     <Shell onBack={back} title={design.title}>

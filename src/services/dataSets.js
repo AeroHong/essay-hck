@@ -28,12 +28,18 @@ export function subscribeDataSets(assignmentId, callback) {
   })
 }
 
-export async function createDataSet(assignment, label) {
+/**
+ * @param {object} assignment
+ * @param {string} label 반 이름
+ * @param {{courseId?: string, courseName?: string, members?: object}} [extra] Classroom 수업과 연결할 때
+ */
+export async function createDataSet(assignment, label, extra = {}) {
   const ref = await addDoc(collection(db, SETS), {
     assignmentId: assignment.id,
     teacherUid: assignment.createdBy,
     label: String(label || '').trim() || '우리 반',
-    members: {},
+    members: extra.members || {},
+    ...(extra.courseId && { courseId: extra.courseId, courseName: extra.courseName || '' }),
     status: 'collecting',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp()
