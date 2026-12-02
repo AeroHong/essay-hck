@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../../App.jsx'
 import { getAssignment, getAssignmentClassrooms } from '../../services/essay.js'
-import { subscribeDataSets, createDataSet, updateDataSet, deleteDataSet, subscribeRows } from '../../services/dataSets.js'
+import { subscribeDataSets, createDataSet, updateDataSet, deleteDataSet, subscribeRows, setMemberTeam, removeMember, putMember } from '../../services/dataSets.js'
 import { signInToClassroom, listCourseStudents, isClassroomConnected, hasEmailScope, getClassroomErrorMessage } from '../../services/classroom.js'
 import { memberKey, mergeRosterMembers } from '../../utils/dataCollection.js'
 import { emailHash } from '../../utils/emailHash.js'
@@ -246,19 +246,32 @@ function MembersPanel({ set, design, classrooms, sets }) {
     return { teams, none, missing }
   }, [members, teamCount])
 
+  // 명단 전체 저장은 '모둠 나누기'(한꺼번에 바꿈)에서만. 한 명씩 고칠 때는 그 학생 칸만 저장해서
+  // 빠르게 여러 명을 옮겨도 앞의 변경이 묻히지 않게 한다.
   const save = next => updateDataSet(set.id, { members: next })
-  const moveTo = (key, team) => save({ ...members, [key]: { ...members[key], team: team || null } })
-  const remove = key => {
-    const next = { ...members }
-    delete next[key]
-    return save(next)
+  const fail = err => {
+    console.error('모둠 편성 저장 실패:', err)
+    setNotice({ tone: 'err', text: '저장하지 못했어요. 다시 시도해 주세요.' })
+  }
+  const moveTo = (key, team) => setMemberTeam(set.id, key, team || null).catch(fail)
+  /** 명단에서 지우기 — 모둠 칸의 ✕는 '모둠 없음'으로 보내고, 여기는 '모둠 없음'·'명단에 없음'에서만 */
+  function removeFromRoster(m) {
+    const msg = m.emailHash && !m.missing
+      ? `${m.no} ${m.name} 학생을 명단에서 지울까요? Classroom 명단을 다시 불러오면 '모둠 없음'으로 돌아와요.`
+      : `${m.no} ${m.name} 학생을 명단에서 지울까요?`
+    if (!window.confirm(msg)) return
+    removeMember(set.id, m.key).catch(fail)
   }
   async function add() {
     if (!newNo.trim() && !newName.trim()) return
     const m = { no: newNo.trim(), name: newName.trim(), team: Number(newTeam) || null }
-    await save({ ...members, [memberKey(m)]: m })
-    setNewNo('')
-    setNewName('')
+    try {
+      await putMember(set.id, memberKey(m), m)
+      setNewNo('')
+      setNewName('')
+    } catch (err) {
+      fail(err)
+    }
   }
 
   /** Classroom 명단 불러오기(연결된 반) 또는 이 반을 수업과 연결하며 불러오기 */
@@ -308,7 +321,11 @@ function MembersPanel({ set, design, classrooms, sets }) {
           {Array.from({ length: teamCount }, (_, i) => <option key={i} value={i + 1}>{i + 1}모둠</option>)}
         </select>
       )}
-      <button onClick={() => remove(m.key)} className="text-gray-300 hover:text-red-500" title="명단에서 빼기">✕</button>
+      {m.team && !m.missing ? (
+        <button onClick={() => moveTo(m.key, null)} className="text-gray-300 hover:text-amber-600" title="모둠에서 빼기('모둠 없음'으로)" aria-label={`${m.name} 모둠에서 빼기`}>✕</button>
+      ) : (
+        <button onClick={() => removeFromRoster(m)} className="text-gray-300 hover:text-red-500" title="명단에서 지우기" aria-label={`${m.name} 명단에서 지우기`}>🗑</button>
+      )}
     </li>
   )
 
@@ -341,7 +358,7 @@ function MembersPanel({ set, design, classrooms, sets }) {
         </button>
         <p className="w-full text-xs text-gray-500">
           {set.courseId
-            ? <>Classroom 명단 학생은 <b>로그인 계정</b>으로 자기 모둠을 찾아요. 학생을 끌어서 다른 모둠에 놓거나, 옆의 칸에서 모둠을 고르세요. 새로 들어온 학생은 '다시 불러오기'를 누르면 '모둠 없음'에 들어와요.</>
+            ? <>Classroom 명단 학생은 <b>로그인 계정</b>으로 자기 모둠을 찾아요. 학생을 끌어서 다른 모둠에 놓거나, 옆의 칸에서 모둠을 고르세요. ✕는 모둠에서 빼기(모둠 없음으로), 🗑는 명단에서 지우기예요. 새로 들어온 학생은 '다시 불러오기'를 누르면 '모둠 없음'에 들어와요.</>
             : <>학생은 이 명단의 <b>학번</b>(없으면 이름)으로 자기 모둠을 찾습니다. 명단이 비어 있으면 학생이 모둠 번호를 직접 고릅니다.</>}
         </p>
         {notice && <p className={`w-full rounded-lg px-3 py-2 text-xs ${notice.tone === 'err' ? 'bg-red-50 text-red-700' : 'bg-emerald-50 text-emerald-800'}`}>{notice.text}</p>}
@@ -364,7 +381,7 @@ function MembersPanel({ set, design, classrooms, sets }) {
       {byTeam.missing.length > 0 && (
         <div className="rounded-2xl border border-gray-200 bg-gray-50 p-3">
           <p className="mb-1 text-sm font-bold text-gray-700">명단에 없음 · {byTeam.missing.length}명</p>
-          <p className="mb-2 text-xs text-gray-500">Classroom 수업에서 빠진 학생이에요(전학 등). 이 학생이 입력한 측정값은 모둠 칸에 그대로 남아요. 확인했으면 ✕로 명단에서 지우세요.</p>
+          <p className="mb-2 text-xs text-gray-500">Classroom 수업에서 빠진 학생이에요(전학 등). 이 학생이 입력한 측정값은 모둠 칸에 그대로 남아요. 확인했으면 🗑로 명단에서 지우세요.</p>
           <ul className="grid grid-cols-1 gap-1 sm:grid-cols-3">{byTeam.missing.map(memberChip)}</ul>
         </div>
       )}

@@ -1,5 +1,5 @@
 import {
-  addDoc, collection, deleteDoc, doc, getDocs, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch
+  addDoc, collection, deleteDoc, deleteField, doc, FieldPath, getDocs, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch
 } from 'firebase/firestore'
 import { auth, db } from '../firebase.js'
 
@@ -49,6 +49,25 @@ export async function createDataSet(assignment, label, extra = {}) {
 
 export async function updateDataSet(setId, patch) {
   await updateDoc(doc(db, SETS, setId), { ...patch, updatedAt: serverTimestamp() })
+}
+
+/**
+ * 학생 한 명의 모둠만 바꾼다 — 명단 전체를 덮어쓰지 않아서, 빠르게 여러 명을 옮겨도 앞의 변경이 묻히지 않는다.
+ * 키에 ':' 같은 글자가 있어(예: 'h:…', 'name:홍길동') FieldPath로 가리킨다.
+ * @param {number|null} team null이면 '모둠 없음'
+ */
+export async function setMemberTeam(setId, key, team) {
+  await updateDoc(doc(db, SETS, setId), new FieldPath('members', key, 'team'), team || null, 'updatedAt', serverTimestamp())
+}
+
+/** 학생 한 명을 명단에서 지운다(그 학생 칸만). */
+export async function removeMember(setId, key) {
+  await updateDoc(doc(db, SETS, setId), new FieldPath('members', key), deleteField(), 'updatedAt', serverTimestamp())
+}
+
+/** 학생 한 명을 명단에 넣는다(그 학생 칸만). */
+export async function putMember(setId, key, member) {
+  await updateDoc(doc(db, SETS, setId), new FieldPath('members', key), member, 'updatedAt', serverTimestamp())
 }
 
 /** 반 삭제 — 측정 행까지 지운다(교사 전용). */
