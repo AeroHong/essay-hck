@@ -10,9 +10,9 @@ import DataTablePanel from './DataTablePanel.jsx'
  */
 export default function DatasetSection({ assignment }) {
   const navigate = useNavigate()
-  const { user, userInfo } = useAuth()
+  const { user, userInfo, userRole } = useAuth()
   const design = assignment?.dataCollection?.design
-  const { sets, placement } = useMyDataPlacement(assignment?.id, user, userInfo)
+  const { sets, placement } = useMyDataPlacement(assignment?.id, user, userInfo, userRole)
 
   if (!design) {
     return <p className="rounded-xl border border-dashed border-gray-300 bg-white px-4 py-6 text-center text-sm text-gray-400">이 과제에는 공동 데이터 수집이 켜져 있지 않아요.</p>
@@ -28,6 +28,11 @@ export default function DatasetSection({ assignment }) {
   }
   return (
     <div className="rounded-xl border border-gray-200 bg-canvas p-2">
+      {placement.source === 'preview' && (
+        <p className="mb-2 rounded-lg bg-violet-50 px-3 py-1.5 text-xs text-violet-800">
+          👀 교사 미리보기 — {placement.set.label} · {placement.team}모둠으로 보고 있어요. 반·모둠은 공동 데이터 화면에서 바꿀 수 있어요.
+        </p>
+      )}
       <DataTablePanel set={placement.set} design={design} assignment={assignment} myTeam={placement.team} compact />
     </div>
   )

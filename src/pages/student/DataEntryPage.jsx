@@ -16,10 +16,12 @@ import DataTablePanel from '../../components/data/DataTablePanel.jsx'
 export default function DataEntryPage() {
   const { assignmentId } = useParams()
   const navigate = useNavigate()
-  const { user, userInfo } = useAuth()
+  const { user, userInfo, userRole } = useAuth()
   const [assignment, setAssignment] = useState(undefined)
   const [tab, setTab] = useState('mine')
-  const { sets, placement, me, choose, clearChoice } = useMyDataPlacement(assignmentId, user, userInfo)
+  const { sets, placement, me, choose, clearChoice, setPreview } = useMyDataPlacement(assignmentId, user, userInfo, userRole)
+  // 교사 미리보기에서 입력까지 해 볼지 — 기본은 보기만(실수로 학생 데이터를 바꾸지 않게)
+  const [previewEdit, setPreviewEdit] = useState(false)
   const displayName = me.displayName
 
   useEffect(() => subscribeAssignment(assignmentId, a => setAssignment(a || null)), [assignmentId])
@@ -47,10 +49,32 @@ export default function DataEntryPage() {
 
   const { set, team } = placement
   const teammates = Object.values(set.members || {}).filter(m => m.team === team && !m.missing)
+  const isPreview = placement.source === 'preview'
+  const teamCount = Number(design.teamCount) || 1
 
   return (
     <Shell onBack={back} title={design.title}>
       <div className="space-y-3">
+        {isPreview && (
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl border-2 border-dashed border-violet-300 bg-violet-50 px-4 py-3 text-sm">
+            <span className="font-bold text-violet-900">👀 교사 미리보기</span>
+            <span className="text-xs text-violet-800">학생에게 보이는 화면을 아무 반·모둠으로 골라 볼 수 있어요.</span>
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {sets.length > 1 && (
+                <select value={set.id} onChange={e => setPreview(e.target.value, 1)} className="rounded-lg border border-violet-300 bg-white px-2 py-1.5 text-sm" aria-label="반 고르기">
+                  {sets.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+                </select>
+              )}
+              <select value={team} onChange={e => setPreview(set.id, Number(e.target.value))} className="rounded-lg border border-violet-300 bg-white px-2 py-1.5 text-sm" aria-label="모둠 고르기">
+                {Array.from({ length: teamCount }, (_, i) => <option key={i} value={i + 1}>{i + 1}모둠</option>)}
+              </select>
+              <label className="flex items-center gap-1.5 text-xs text-violet-900" title="켜면 미리보기에서 입력한 값이 실제 학급 데이터에 저장돼요">
+                <input type="checkbox" checked={previewEdit} onChange={e => setPreviewEdit(e.target.checked)} />
+                입력도 해 보기(실제로 저장됨)
+              </label>
+            </div>
+          </div>
+        )}
         <div className="rounded-2xl border border-indigo-100 bg-white p-4">
           <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-full bg-indigo-600 px-3 py-1 text-sm font-bold text-white">{set.label} · {team}모둠</span>
@@ -75,7 +99,7 @@ export default function DataEntryPage() {
         </div>
 
         {tab === 'mine'
-          ? <TeamEntry set={set} design={design} team={team} assignment={assignment} byName={displayName} />
+          ? <TeamEntry set={set} design={design} team={team} assignment={assignment} byName={isPreview ? `${displayName} (교사)` : displayName} readOnly={isPreview && !previewEdit} />
           : <DataTablePanel set={set} design={design} assignment={assignment} myTeam={team} />}
       </div>
     </Shell>
@@ -128,7 +152,7 @@ function TeamChooser({ sets, design, me, onChoose }) {
 }
 
 /** 우리 모둠의 측정 칸 — 칸을 벗어나거나 Enter를 누르면 저장한다. */
-function TeamEntry({ set, design, team, assignment, byName }) {
+function TeamEntry({ set, design, team, assignment, byName, readOnly = false }) {
   const [saved, setSaved] = useState(null)
   const [drafts, setDrafts] = useState({}) // {rowId: {sym: 글자}} — 저장 전·저장 실패한 입력
   const [state, setState] = useState({}) // {rowId: 'saving'|'saved'|'error'|'slow'}
@@ -140,7 +164,7 @@ function TeamEntry({ set, design, team, assignment, byName }) {
 
   const plan = useMemo(() => planRows(design).filter(p => p.team === team), [design, team])
   const compiled = useMemo(() => compileDerived(design), [design])
-  const locked = set.status === 'locked' || assignment.status === 'closed'
+  const locked = set.status === 'locked' || assignment.status === 'closed' || readOnly
 
   // 모둠 칸을 맡은 조건(나눠 맡는 변수)별로 묶는다.
   const groups = useMemo(() => {
@@ -210,8 +234,9 @@ function TeamEntry({ set, design, team, assignment, byName }) {
 
   return (
     <div className="space-y-3">
-      {locked && (
-        <p className="rounded-xl bg-gray-800 px-4 py-2.5 text-sm text-white">🔒 선생님이 데이터 수집을 마감했어요. 값은 볼 수만 있어요.</p>
+      {locked && (set.status === 'locked' || assignment.status === 'closed'
+        ? <p className="rounded-xl bg-gray-800 px-4 py-2.5 text-sm text-white">🔒 선생님이 데이터 수집을 마감했어요. 값은 볼 수만 있어요.</p>
+        : <p className="rounded-xl bg-violet-100 px-4 py-2.5 text-sm text-violet-900">👀 미리보기라 보기만 할 수 있어요. 위에서 '입력도 해 보기'를 켜면 입력할 수 있어요(실제 학급 데이터에 저장돼요).</p>
       )}
       <div className="flex items-center gap-3 px-1">
         <p className="text-sm font-semibold text-gray-800">우리 모둠 {doneCount} / {plan.length}칸 입력</p>
