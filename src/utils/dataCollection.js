@@ -141,6 +141,29 @@ export function validateDesign(design) {
   return errors
 }
 
+/**
+ * 설계 → 보고서 양식 설명(Ⅰ. 실험 개요) 글 — 배정 화면의 '설계에서 실험 개요 채우기'.
+ * 학생이 읽는 문장이라 기호보다 이름·단위를 앞세우고, 계산 열만 식을 함께 보인다.
+ */
+export function designOverviewText(design) {
+  const d = design || {}
+  const unit = u => (u ? ` ${u}` : '')
+  const lines = ['Ⅰ. 실험 개요']
+  if (d.title) lines.push(`· 실험: ${d.title}`)
+  if (d.question) lines.push(`· 탐구 질문: ${d.question}`)
+  const factors = (d.factors || []).map(f =>
+    `${f.label} ${(f.levels || []).join('·')}${unit(f.unit)} (${f.split ? '모둠별로 나눠 맡음' : '모든 모둠이 잼'})`)
+  if (factors.length) lines.push(`· 바꾸는 조건(독립 변수): ${factors.join(', ')}`)
+  const constants = (d.constants || []).map(c => `${c.label} ${c.value}${unit(c.unit)}`)
+  if (constants.length) lines.push(`· 고정값: ${constants.join(', ')}`)
+  const measures = (d.measures || []).map(m => `${m.label}${m.unit ? ` (${m.unit})` : ''}`)
+  if (measures.length) lines.push(`· 재는 값: ${measures.join(', ')} — 조건마다 ${d.trials || 1}회`)
+  const derived = (d.derived || []).map(x => `${x.label} ${x.symbol} = ${x.formula}`)
+  if (derived.length) lines.push(`· 계산: ${derived.join(', ')}`)
+  if (d.teamCount) lines.push(`· 모둠: ${d.teamCount}개 모둠이 측정해 학급 데이터 하나로 모은다.`)
+  return lines.join('\n')
+}
+
 // ─── 배정표 ──────────────────────────────────────────────────
 
 function cartesian(factors) {

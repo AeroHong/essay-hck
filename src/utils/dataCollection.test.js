@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   DESIGN_PRESETS, cloneDesign, validateDesign, teamAssignments, planRows, planRowCount,
   parseFormula, evalFormula, rowValues, parseMeasureInput, textToRows, parseRosterRows,
-  snakeGroups, findMember, buildExportTable, tableToCsv, formatCond
+  snakeGroups, findMember, buildExportTable, tableToCsv, formatCond, designOverviewText
 } from './dataCollection.js'
 
 const pendulum = () => cloneDesign(DESIGN_PRESETS.pendulum.design)
@@ -151,6 +151,18 @@ describe('모둠 편성', () => {
     expect(findMember(members, { no: '10101', name: '아무개' }).team).toBe(1)
     expect(findMember(members, { no: '', name: '이나' }).team).toBe(2)
     expect(findMember(members, { no: '99999', name: '없음' })).toBeNull()
+  })
+})
+
+describe('설계 → 실험 개요 글', () => {
+  it('단진자 설계를 학생이 읽는 문장으로', () => {
+    const text = designOverviewText(pendulum())
+    expect(text.split('\n')[0]).toBe('Ⅰ. 실험 개요')
+    expect(text).toContain('· 실험: 단진자의 주기')
+    expect(text).toContain('길이 0.5·0.7·0.9·1.1 m (모둠별로 나눠 맡음)')
+    expect(text).toContain('초기각 10·30·45 ° (모든 모둠이 잼)')
+    expect(text).toContain('· 재는 값: 10주기 시간 (s) — 조건마다 3회')
+    expect(text).toContain('주기 T = t / N')
   })
 })
 
