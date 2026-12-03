@@ -16,6 +16,7 @@ import AssignmentDashboard from './pages/admin/AssignmentDashboard.jsx'
 import ReplayView from './pages/admin/ReplayView.jsx'
 import PrintSubmissions from './pages/admin/PrintSubmissions.jsx'
 import DataCollectionAdmin from './pages/admin/DataCollectionAdmin.jsx'
+import GroupPrintPage from './pages/admin/GroupPrintPage.jsx'
 import DataEntryPage from './pages/student/DataEntryPage.jsx'
 import TemplateList from './pages/admin/templates/TemplateList.jsx'
 import TemplateEditor from './pages/admin/templates/TemplateEditor.jsx'
@@ -242,6 +243,7 @@ export default function App() {
           <Route path="/admin/assignments/:assignmentId" element={<RequireTeacherOnly><AssignmentDashboard /></RequireTeacherOnly>} />
           <Route path="/admin/assignments/:assignmentId/print" element={<RequireTeacherOnly><PrintSubmissions /></RequireTeacherOnly>} />
           <Route path="/admin/assignments/:assignmentId/data" element={<RequireTeacherOnly><DataCollectionAdmin /></RequireTeacherOnly>} />
+          <Route path="/admin/assignments/:assignmentId/data/print" element={<RequireTeacherOnly><GroupPrintPage /></RequireTeacherOnly>} />
           <Route path="/admin/assignments/:assignmentId/student/:uid" element={<RequireTeacherOnly><ReplayView /></RequireTeacherOnly>} />
           <Route path="/admin/templates" element={<RequireTeacherOnly><TemplateList /></RequireTeacherOnly>} />
           <Route path="/admin/templates/new" element={<RequireTeacherOnly><TemplateEditor /></RequireTeacherOnly>} />

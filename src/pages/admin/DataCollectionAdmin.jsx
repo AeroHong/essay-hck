@@ -4,7 +4,7 @@ import { useAuth } from '../../App.jsx'
 import { getAssignment, getAssignmentClassrooms } from '../../services/essay.js'
 import { subscribeDataSets, createDataSet, updateDataSet, deleteDataSet, subscribeRows, setMemberTeam, removeMember, putMember } from '../../services/dataSets.js'
 import { signInToClassroom, listCourseStudents, isClassroomConnected, hasEmailScope, getClassroomErrorMessage } from '../../services/classroom.js'
-import { memberKey, mergeRosterMembers } from '../../utils/dataCollection.js'
+import { memberKey, mergeRosterMembers, groupMembersByTeam } from '../../utils/dataCollection.js'
 import { emailHash } from '../../utils/emailHash.js'
 import AppHeader from '../../components/brand/AppHeader.jsx'
 import GroupingImport from '../../components/data/GroupingImport.jsx'
@@ -229,22 +229,7 @@ function MembersPanel({ set, design, classrooms, sets }) {
   const members = set.members || {}
   const linkableCourses = classrooms.filter(c => !sets.some(s => s.courseId === c.courseId))
 
-  const byTeam = useMemo(() => {
-    const teams = Array.from({ length: teamCount }, () => [])
-    const none = []
-    const missing = []
-    for (const [key, m] of Object.entries(members)) {
-      const entry = { key, ...m }
-      if (m.missing) missing.push(entry)
-      else if (m.team && m.team <= teamCount) teams[m.team - 1].push(entry)
-      else none.push(entry)
-    }
-    const byNo = (a, b) => (a.no || '').localeCompare(b.no || '', 'ko', { numeric: true }) || (a.name || '').localeCompare(b.name || '', 'ko')
-    teams.forEach(t => t.sort(byNo))
-    none.sort(byNo)
-    missing.sort(byNo)
-    return { teams, none, missing }
-  }, [members, teamCount])
+  const byTeam = useMemo(() => groupMembersByTeam(members, teamCount), [members, teamCount])
 
   // 명단 전체 저장은 '모둠 나누기'(한꺼번에 바꿈)에서만. 한 명씩 고칠 때는 그 학생 칸만 저장해서
   // 빠르게 여러 명을 옮겨도 앞의 변경이 묻히지 않게 한다.
@@ -356,6 +341,20 @@ function MembersPanel({ set, design, classrooms, sets }) {
         <button onClick={() => setImporting(true)} disabled={!Object.keys(members).length && Boolean(set.courseId)} className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-40">
           {Object.values(members).some(m => m.emailHash) ? '🔀 모둠 나누기 (성적 파일 · 학번 순)' : '📥 모둠 편성 가져오기 (명단·성적 파일)'}
         </button>
+        <span className="ml-auto flex gap-1.5">
+          {[['overview', '🖨 전체 모둠표'], ['cards', '🖨 모둠별 명단']].map(([kind, label]) => (
+            <a
+              key={kind}
+              href={`/admin/assignments/${set.assignmentId}/data/print?set=${set.id}&kind=${kind}`}
+              target="_blank"
+              rel="noreferrer"
+              className="rounded-xl border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+              title="새 탭에서 인쇄 미리보기를 열어요"
+            >
+              {label}
+            </a>
+          ))}
+        </span>
         <p className="w-full text-xs text-gray-500">
           {set.courseId
             ? <>Classroom 명단 학생은 <b>로그인 계정</b>으로 자기 모둠을 찾아요. 학생을 끌어서 다른 모둠에 놓거나, 옆의 칸에서 모둠을 고르세요. ✕는 모둠에서 빼기(모둠 없음으로), 🗑는 명단에서 지우기예요. 새로 들어온 학생은 '다시 불러오기'를 누르면 '모둠 없음'에 들어와요.</>

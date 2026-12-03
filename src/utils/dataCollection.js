@@ -697,6 +697,31 @@ export function balancedGroups(students, teamCount, { seed = 1, restarts = 80 } 
 }
 
 /** 명단 항목의 저장 키 — 학번이 있으면 학번, 없으면 이름 */
+/** 학번(숫자 순) → 이름 순 정렬 비교 */
+export function compareMembers(a, b) {
+  return (a.no || '').localeCompare(b.no || '', 'ko', { numeric: true }) || (a.name || '').localeCompare(b.name || '', 'ko')
+}
+
+/**
+ * 명단을 모둠별로 나눈다 — 편성 화면과 편성표 인쇄가 같이 쓴다.
+ * @returns {{teams: Array<Array<{key,no,name,team}>>, none: [], missing: []}} teams[i]는 (i+1)모둠, 각각 학번 순
+ */
+export function groupMembersByTeam(members, teamCount) {
+  const teams = Array.from({ length: Math.max(1, Number(teamCount) || 1) }, () => [])
+  const none = []
+  const missing = []
+  for (const [key, m] of Object.entries(members || {})) {
+    const entry = { key, ...m }
+    if (m.missing) missing.push(entry)
+    else if (m.team && m.team <= teams.length) teams[m.team - 1].push(entry)
+    else none.push(entry)
+  }
+  teams.forEach(t => t.sort(compareMembers))
+  none.sort(compareMembers)
+  missing.sort(compareMembers)
+  return { teams, none, missing }
+}
+
 export function memberKey(m) {
   return (m.no || '').trim() || `name:${(m.name || '').trim()}`
 }

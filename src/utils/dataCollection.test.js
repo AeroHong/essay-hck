@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { groupMembersByTeam } from './dataCollection.js'
 import {
   DESIGN_PRESETS, cloneDesign, validateDesign, teamAssignments, planRows, planRowCount,
   parseFormula, evalFormula, rowValues, parseMeasureInput, textToRows, parseRosterRows,
@@ -338,5 +339,20 @@ describe('상위권 1명씩 + 평균 균형 편성', () => {
     expect(Object.values(teams).every(t => t >= 1 && t <= 4)).toBe(true)
     const top4 = [...rows].sort((a, b) => b.score - a.score).slice(0, 4).map(r => teams[`h:${r.no}`])
     expect(new Set(top4).size).toBe(4)
+  })
+})
+
+describe('모둠별로 나누기(편성표 인쇄)', () => {
+  it('모둠·모둠 없음·명단에 없음으로 나누고 학번 순으로 정렬', () => {
+    const r = groupMembersByTeam({
+      a: { no: '10110', name: '나', team: 2 },
+      b: { no: '10102', name: '가', team: 2 },
+      c: { no: '10103', name: '다', team: null },
+      d: { no: '10104', name: '라', team: 1, missing: true },
+      e: { no: '10105', name: '마', team: 9 }
+    }, 3)
+    expect(r.teams.map(t => t.map(m => m.name))).toEqual([[], ['가', '나'], []])
+    expect(r.none.map(m => m.name)).toEqual(['다', '마'])
+    expect(r.missing.map(m => m.key)).toEqual(['d'])
   })
 })
