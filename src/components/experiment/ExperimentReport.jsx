@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Chart, chartConfig, fitSummaryLines } from './charts.js'
 import ExperimentResultView from '../ExperimentResultView.jsx'
+import SoundReport from './SoundReport.jsx'
 import { formatFitValue } from '../../services/experiments.js'
 
 // Motion Tracker 결과 화면(GridStack 12열, 행 40px)을 그대로 옮긴 웹 보고서.
@@ -23,6 +24,7 @@ const TITLES = {
 export default function ExperimentReport({ result, compact = false }) {
   const [zoomed, setZoomed] = useState(false)
   if (!result) return null
+  if (result.tool === 'sound-lab') return <SoundReport result={result} compact={compact} />
   if (!Array.isArray(result.layout) || result.layout.length === 0) {
     return <ExperimentResultView result={result} />
   }

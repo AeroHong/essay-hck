@@ -28,7 +28,7 @@ import FocusGuardOverlay from '../../components/FocusGuardOverlay.jsx'
 import ExperimentReport from '../../components/experiment/ExperimentReport.jsx'
 import AnnotatedAnswer from '../../components/feedback/AnnotatedAnswer.jsx'
 import { subscribeFeedback } from '../../services/feedback.js'
-import { subscribeExperimentResult, buildExperimentUrl, EXPERIMENT_MODES } from '../../services/experiments.js'
+import { subscribeExperimentResult, buildExperimentUrl, EXPERIMENT_MODES, EXPERIMENT_TOOLS, experimentTool, SOUND_GENERATOR_URL } from '../../services/experiments.js'
 import { sectionHasAnswer } from '../../utils/sketch.js'
 import { isAutoSection } from '../../utils/sectionTypes.js'
 import { isGradingEnabled } from '../../utils/grading.js'
@@ -852,12 +852,14 @@ export default function EssayWritePage() {
 
 /** 작성 화면 위쪽의 실험 카드 — 시작/다시 하기 버튼과 제출된 결과 요약. */
 function ExperimentCard({ experiment, result, locked, onStart, inReport = false }) {
-  const modeLabel = EXPERIMENT_MODES[experiment.mode]?.label || '영상 분석'
+  const modeLabel = EXPERIMENT_MODES[experiment.mode]?.short || '영상 분석'
+  const tool = experimentTool(experiment)
+  const toolInfo = EXPERIMENT_TOOLS[tool] || EXPERIMENT_TOOLS['motion-tracker']
   const done = Boolean(result)
   return (
     <div className={`flex-shrink-0 mb-3 rounded-xl border p-3 ${done ? 'border-emerald-200 bg-emerald-50/50' : 'border-amber-200 bg-amber-50'}`}>
       <div className="flex flex-wrap items-center gap-2">
-        <p className="text-sm font-bold text-gray-800">🎥 실험: {modeLabel}</p>
+        <p className="text-sm font-bold text-gray-800">{toolInfo.icon} 실험: {modeLabel}</p>
         <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${done ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
           {result === undefined ? '확인 중...' : done ? '결과 제출됨' : '아직 제출 안 함'}
         </span>
@@ -873,7 +875,9 @@ function ExperimentCard({ experiment, result, locked, onStart, inReport = false 
       </div>
       {!done && result !== undefined && (
         <p className="mt-1.5 text-xs text-gray-500">
-          [실험 시작]을 누르면 Motion Tracker가 열립니다. 영상을 분석한 뒤 결과 화면에서 <b>"과제에 결과 제출"</b>을 누르고 이 화면으로 돌아오세요.
+          {tool === 'sound-lab'
+            ? <>[실험 시작]을 누르면 이 기기에서 <b>소리 측정기</b>가 열립니다. 소리는 다른 기기에서 <a href={SOUND_GENERATOR_URL} target="_blank" rel="noopener noreferrer" className="font-semibold text-indigo-600 underline">소리 발생기</a>로 내세요. 측정 후 공명 후보를 고르고 <b>"과제에 결과 제출"</b>을 누른 뒤 이 화면으로 돌아오세요.</>
+            : <>[실험 시작]을 누르면 Motion Tracker가 열립니다. 영상을 분석한 뒤 결과 화면에서 <b>"과제에 결과 제출"</b>을 누르고 이 화면으로 돌아오세요.</>}
         </p>
       )}
       {/* 양식에 '실험 결과' 섹션이 있으면 보고서는 그 섹션에 들어가므로 여기서는 안내만 */}

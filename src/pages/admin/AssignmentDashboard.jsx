@@ -18,7 +18,7 @@ import ExamTimer from '../../components/ExamTimer.jsx'
 import LeaveAlerts from '../../components/LeaveAlerts.jsx'
 import { isFocusGuardActive, formatDuration } from '../../utils/focusGuard.js'
 import ExperimentReport from '../../components/experiment/ExperimentReport.jsx'
-import { subscribeExperimentResults, formatFitValue } from '../../services/experiments.js'
+import { subscribeExperimentResults, experimentSummary } from '../../services/experiments.js'
 import { sectionHasAnswer } from '../../utils/sketch.js'
 import { hasClassroomConfig, signInToClassroom, listMyCourses, createCourseWork, updateCourseWorkDescription, courseWorkExists, getClassroomErrorMessage, getCourseStudentCount, listCourseStudents, isClassroomConnected, hasEmailScope } from '../../services/classroom.js'
 import AppHeader from '../../components/brand/AppHeader.jsx'
@@ -1322,7 +1322,7 @@ export default function AssignmentDashboard() {
                             >
                               <span className="block font-medium">✓ {formatTime(experimentResults[sub.studentUid].updatedAt)}</span>
                               <span className="block tabular-nums text-emerald-600">
-                                {(experimentResults[sub.studentUid].points || []).length}점 · a {formatFitValue(experimentResults[sub.studentUid].fit?.ay, 0)}
+                                {experimentSummary(experimentResults[sub.studentUid])}
                               </span>
                             </button>
                           ) : (

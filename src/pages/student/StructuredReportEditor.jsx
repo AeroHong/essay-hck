@@ -166,11 +166,11 @@ export default function StructuredReportEditor({ template, sections, onChange, d
                   </div>
                 )}
                 {sec.type === 'experiment' ? (
-                  // 실험 결과 섹션: 입력란 대신 Motion Tracker에서 제출한 보고서가 자동으로 들어간다
+                  // 실험 결과 섹션: 입력란 대신 실험 도구(Motion Tracker·소리 측정기)에서 제출한 결과가 자동으로 들어간다
                   experimentResult
                     ? <div className="rounded-xl border border-gray-200 bg-white p-3"><ExperimentReport result={experimentResult} /></div>
                     : <p className="rounded-xl border border-dashed border-gray-300 bg-white px-4 py-6 text-center text-sm text-gray-400">
-                        위의 [실험 시작]으로 영상을 분석하고 "과제에 결과 제출"을 누르면 여기에 실험 보고서가 자동으로 들어갑니다.
+                        위의 [실험 시작]으로 실험 도구를 열어 측정·분석하고 "과제에 결과 제출"을 누르면 여기에 실험 결과가 자동으로 들어갑니다.
                       </p>
                 ) : sec.type === 'dataset' ? (
                   // 공동 데이터 섹션: 내 반의 학급 데이터표(입력은 공동 데이터 화면에서)

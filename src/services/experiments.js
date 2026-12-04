@@ -8,15 +8,29 @@ import { db } from '../firebase.js'
 // firestore.rules의 validExperimentWrite가 강제한다. 문서 ID는 제출물과 같은 {aid}__{uid}.
 
 export const MOTION_TRACKER_URL = 'https://motion-tracking.web.app/'
+export const SOUND_METER_URL = 'https://motion-tracking.web.app/sound/meter.html'
+export const SOUND_GENERATOR_URL = 'https://motion-tracking.web.app/sound/generator.html'
 
-/** 배정에 연결할 수 있는 실험 도구·모드 — AssignmentEditor 선택지와 학생 카드 문구에 함께 쓴다. */
+/** 실험 도구 — 결과 문서의 tool 값과 같다. */
+export const EXPERIMENT_TOOLS = {
+  'motion-tracker': { label: 'Motion Tracker (영상 분석)', icon: '🎥', url: MOTION_TRACKER_URL, appName: 'Motion Tracker' },
+  'sound-lab': { label: '소리 측정기', icon: '🔊', url: SOUND_METER_URL, appName: '소리 측정기' }
+}
+
+/** 배정에 연결할 수 있는 실험(모드) — AssignmentEditor 선택지와 학생 카드 문구에 함께 쓴다. */
 export const EXPERIMENT_MODES = {
-  free: { label: '자유 물체 운동 (포물선 운동)' }
+  free: { label: '🎥 자유 물체 운동 (포물선 운동) — 영상 분석', short: '자유 물체 운동 (포물선 운동)', tool: 'motion-tracker' },
+  resonance: { label: '🔊 소리 공명 측정 (정상파) — 소리 측정기', short: '소리 공명 측정 (정상파)', tool: 'sound-lab' }
+}
+
+/** 배정의 experiment 설정이 어떤 도구를 쓰는지 (예전 배정은 tool만 'motion-tracker'로 있음) */
+export function experimentTool(experiment) {
+  return EXPERIMENT_MODES[experiment?.mode]?.tool || experiment?.tool || 'motion-tracker'
 }
 
 /**
- * 학생을 Motion Tracker로 보내는 링크. return은 작성 화면으로 돌아올 주소 —
- * Motion Tracker는 이 앱 origin으로 시작하는 주소만 받아준다(오픈 리다이렉트 방지).
+ * 학생을 실험 도구로 보내는 링크. return은 작성 화면으로 돌아올 주소 —
+ * 도구는 이 앱 origin으로 시작하는 주소만 받아준다(오픈 리다이렉트 방지).
  */
 export function buildExperimentUrl(assignmentId, experiment) {
   const params = new URLSearchParams({
@@ -24,7 +38,18 @@ export function buildExperimentUrl(assignmentId, experiment) {
     mode: experiment?.mode || 'free',
     return: `${window.location.origin}/write/${assignmentId}`
   })
-  return `${MOTION_TRACKER_URL}?${params}`
+  const tool = EXPERIMENT_TOOLS[experimentTool(experiment)] || EXPERIMENT_TOOLS['motion-tracker']
+  return `${tool.url}?${params}`
+}
+
+/** 대시보드 표의 한 줄 요약 */
+export function experimentSummary(result) {
+  if (!result) return ''
+  if (result.tool === 'sound-lab') {
+    const peaks = result.peaks || []
+    return peaks.length ? `공명 후보 ${peaks.length}개` : '그래프만'
+  }
+  return `${(result.points || []).length}점 · a ${formatFitValue(result.fit?.ay, 0)}`
 }
 
 /**

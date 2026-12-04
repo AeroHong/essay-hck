@@ -229,8 +229,8 @@ export default function ReportTemplateForm({ form, setForm, descriptionAction = 
                     </div>
                     {s.type === 'experiment' && (
                       <p className="rounded-lg bg-indigo-50 px-3 py-2 text-xs text-indigo-700">
-                        학생이 Motion Tracker에서 "과제에 결과 제출"을 하면 이 자리에 실험 보고서(궤적·그래프·회귀·데이터표, 학생이 정한 배치 그대로)가 자동으로 들어갑니다.
-                        배정에서 "🎥 실험 연결"을 켜야 동작합니다.
+                        학생이 실험 도구에서 "과제에 결과 제출"을 하면 이 자리에 실험 결과가 자동으로 들어갑니다 — 영상 분석은 궤적·그래프·회귀·데이터표, 소리 측정기는 진동수-세기 그래프와 공명 진동수 후보.
+                        배정에서 "🔬 실험 도구 연결"을 켜야 동작합니다.
                       </p>
                     )}
 

@@ -5,7 +5,7 @@ import { listPassages, getAssignment, createAssignment, updateAssignment } from 
 import { listTemplates, getTemplateKind, TEMPLATE_KIND_QUESTION_SET, createTemplate, updateTemplate } from '../../services/reportTemplates.js'
 import { hasClassroomConfig, signInToClassroom, listMyCourses, createCourseWork, getClassroomErrorMessage } from '../../services/classroom.js'
 import { nowForDatetimeLocal } from '../../utils/datetimeLocal.js'
-import { EXPERIMENT_MODES } from '../../services/experiments.js'
+import { EXPERIMENT_MODES, experimentTool } from '../../services/experiments.js'
 import AppHeader from '../../components/brand/AppHeader.jsx'
 import { normalizeDesign, toEditorDesign } from '../../components/data/DesignEditor.jsx'
 import DesignSheet from '../../components/data/DesignSheet.jsx'
@@ -255,7 +255,7 @@ export default function AssignmentEditor() {
     }
 
     const experiment = experimentEnabled
-      ? { tool: 'motion-tracker', mode: experimentMode, required: experimentRequired }
+      ? { tool: experimentTool({ mode: experimentMode }), mode: experimentMode, required: experimentRequired }
       : null
     const effectiveFocusGuard = experimentEnabled ? false : focusGuardEnabled
     let dataCollection = null
@@ -425,7 +425,7 @@ export default function AssignmentEditor() {
         : { level: 'warn', text: msg, link: `/admin/templates/${template.id}/edit`, linkText: '양식 편집' })
     }
     if (!dataEnabled && templateHasDataset) checks.push({ level: 'warn', text: '양식에 공동 데이터 섹션이 있는데 공동 데이터 수집이 꺼져 있어요.' })
-    if (!experimentEnabled && templateHasExperiment) checks.push({ level: 'warn', text: '양식에 실험 결과 섹션이 있는데 영상 분석이 꺼져 있어요.' })
+    if (!experimentEnabled && templateHasExperiment) checks.push({ level: 'warn', text: '양식에 실험 결과 섹션이 있는데 실험 도구 연결이 꺼져 있어요.' })
     if (dataEnabled && templateHasDataset) checks.push({ level: 'ok', text: '양식에 공동 데이터 섹션이 있어요.' })
     if (experimentEnabled && templateHasExperiment) checks.push({ level: 'ok', text: '양식에 실험 결과 섹션이 있어요.' })
     if (designStats?.errors) checks.push({ level: 'warn', text: `공동 데이터 설계에 고칠 곳이 ${designStats.errors.length}개 있어요.` })
@@ -436,7 +436,7 @@ export default function AssignmentEditor() {
         : { level: 'warn', text: `채점을 켰는데 배점이 없는 ${what}이 ${unscoredCount}개 있어요.` })
     }
     if (usesTemplate && gradingEnabled && template && unscoredCount === 0 && scoreTotal > 0) checks.push({ level: 'ok', text: `배점 합계 ${scoreTotal}점 — 채점 켜짐` })
-    if (hasTimeLimit && experimentEnabled) checks.push({ level: 'info', text: '영상 분석 과제라 화면 이탈 감지는 쓰지 않아요(분석 앱에 다녀오는 시간이 이탈로 잡혀서).' })
+    if (hasTimeLimit && experimentEnabled) checks.push({ level: 'info', text: '실험 도구를 연결한 과제라 화면 이탈 감지는 쓰지 않아요(실험 도구에 다녀오는 시간이 이탈로 잡혀서).' })
     if (hasTimeLimit && !experimentEnabled && focusGuardEnabled) checks.push({ level: 'ok', text: '제한시간이 있어 화면 이탈 감지가 작동해요.' })
     if (dataEnabled && !isEdit) checks.push({ level: 'info', text: '배정을 만든 뒤 대시보드의 "📊 공동 데이터"에서 반을 추가하고 모둠을 편성하세요.' })
     if (!isEdit && classroomEnabled && courses && selectedCourseIds.length === 0) checks.push({ level: 'warn', text: '게시할 Classroom 수업을 골라 주세요.' })
@@ -602,8 +602,8 @@ export default function AssignmentEditor() {
                     <ToggleCard
                       checked={experimentEnabled}
                       onChange={setExperimentEnabled}
-                      title="🎥 영상 분석 (Motion Tracker)"
-                      desc="학생이 각자 촬영한 영상을 분석해 궤적·그래프·회귀를 보고서에 붙여요."
+                      title="🔬 실험 도구 연결"
+                      desc="학생이 실험 도구(영상 분석 · 소리 측정기)에서 낸 결과(그래프·측정값)를 보고서에 붙여요."
                     >
                       <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                         <select className={inputClass} value={experimentMode} onChange={e => setExperimentMode(e.target.value)}>
@@ -825,7 +825,7 @@ export default function AssignmentEditor() {
                   {showExperimentStep && (
                     <SummaryRow
                       label="실험 데이터"
-                      value={[experimentEnabled && '영상 분석', dataEnabled && (designStats?.rows ? `공동 데이터 · ${designStats.d.teamCount}모둠 ${designStats.rows}행` : '공동 데이터')].filter(Boolean).join(' + ') || '없음'}
+                      value={[experimentEnabled && (experimentTool({ mode: experimentMode }) === 'sound-lab' ? '소리 측정' : '영상 분석'), dataEnabled && (designStats?.rows ? `공동 데이터 · ${designStats.d.teamCount}모둠 ${designStats.rows}행` : '공동 데이터')].filter(Boolean).join(' + ') || '없음'}
                     />
                   )}
                   {usesTemplate && <SummaryRow label="채점" value={gradingEnabled ? (template ? `${scoreTotal}점` : '켜짐') : '안 함'} />}
@@ -921,7 +921,7 @@ export default function AssignmentEditor() {
 // ── 과제 종류 — 저장 형식(responseType)은 그대로, 화면에서만 목적별로 보여 준다 ──
 const TASK_KINDS = [
   { id: 'exam', type: 'essay_calculator', icon: '📝', label: '서술형 평가', desc: '시험. 문항 세트, 제한시간·대기실·이탈 감지, 채점' },
-  { id: 'report', type: 'structured', icon: '🔬', label: '탐구·실험 보고서', desc: '보고서 양식 + 실험 데이터(영상 분석·공동 데이터), 마감일, 채점(선택)' },
+  { id: 'report', type: 'structured', icon: '🔬', label: '탐구·실험 보고서', desc: '보고서 양식 + 실험 데이터(실험 도구·공동 데이터), 마감일, 채점(선택)' },
   { id: 'essay', type: 'essay', icon: '✍️', label: '지문 논술', desc: '지문을 읽고 한 칸에 자유 서술, 목표 분량' }
 ]
 const KIND_BY_TYPE = { essay_calculator: 'exam', structured: 'report', essay: 'essay' }
