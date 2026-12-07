@@ -5,6 +5,8 @@ import { linkifyText } from '../../utils/linkifyText.js'
 import { sanitizePassageHtml } from '../../utils/sanitizeHtml.js'
 import ExperimentReport from '../../components/experiment/ExperimentReport.jsx'
 import DatasetSection from '../../components/data/DatasetSection.jsx'
+import TableAnswerInput from '../../components/templates/TableAnswerInput.jsx'
+import { tableAnswerHtml, filledCount, gridOf, toCellRows } from '../../utils/tableAnswer.js'
 import SketchCanvas, { PromptInk } from '../../components/sketch/SketchCanvas.jsx'
 import { PROMPT_BOX_CLASS, GROUP_BOX_CLASS } from '../../components/sketch/promptBoxes.js'
 import { sectionHasAnswer } from '../../utils/sketch.js'
@@ -175,6 +177,14 @@ export default function StructuredReportEditor({ template, sections, onChange, d
                 ) : sec.type === 'dataset' ? (
                   // 공동 데이터 섹션: 내 반의 학급 데이터표(입력은 공동 데이터 화면에서)
                   <DatasetSection assignment={assignment} />
+                ) : sec.type === 'table' ? (
+                  // 표 입력: 칸 값(cells)과 함께 보는 화면용 표 HTML(text)을 같이 저장한다
+                  <TableAnswerInput
+                    spec={sec.table}
+                    cells={gridOf(answer)}
+                    disabled={disabled}
+                    onChange={cells => updateSection(sec.id, { cellRows: toCellRows(cells), text: tableAnswerHtml(sec.table, cells), charCount: filledCount(cells) })}
+                  />
                 ) : sec.drawImage?.url ? null : <div>
                   <EssayEditor
                     minHeight={120}

@@ -25,6 +25,8 @@ export const hasSketch = (ink) => Array.isArray(ink) && ink.length > 0
 
 /** 글을 썼거나 그림 위에 표시했으면 응답한 문항으로 본다 (진행 칩·필수 확인·대시보드 공용). */
 export function sectionHasAnswer(answer, plainText) {
+  // 표 입력 응답은 text에 행·열 제목이 들어 있으므로 학생이 채운 칸으로 본다(utils/tableAnswer.js)
+  if (Array.isArray(answer?.cellRows)) return answer.cellRows.some(row => (row?.c || []).some(v => String(v ?? '').trim())) || hasSketch(answer?.ink)
   return (plainText || '').trim().length > 0 || hasSketch(answer?.ink)
 }
 

@@ -47,6 +47,27 @@ export const DESIGN_PRESETS = {
       teamCount: 4
     }
   },
+  // 문제해결 실험: 공식이 드러나지 않게 계산 열을 두지 않고 학생이 구한 값(파장·음속)을 직접 입력한다.
+  // 행 하나 = 공명 모드 하나(모둠마다 최대 4개). 파이프 번호는 모둠마다 하나씩.
+  resonance: {
+    label: '정상파로 소리의 속력 측정',
+    design: {
+      title: '정상파로 소리의 속력 측정',
+      question: '파이프와 스마트기기로 공기 중 소리의 속력을 측정하라.',
+      factors: [{ symbol: 'P', label: '파이프 번호', unit: '번', levels: [1, 2, 3, 4, 5, 6, 7, 8], split: true }],
+      constants: [],
+      measures: [
+        { symbol: 'n', label: '정상파 모드', unit: '차', min: 1, max: 20, decimals: 0 },
+        { symbol: 'f', label: '공명 진동수', unit: 'Hz', min: 20, max: 5000, decimals: 1 },
+        { symbol: 'L', label: '관의 길이', unit: 'm', min: 0, max: 3, decimals: 3 },
+        { symbol: 'lam', label: '파장', unit: 'm', min: 0, max: 10, decimals: 3 },
+        { symbol: 'v', label: '계산한 음속', unit: 'm/s', min: 0, max: 1000, decimals: 1 }
+      ],
+      derived: [],
+      trials: 4,
+      teamCount: 8
+    }
+  },
   blank: {
     label: '빈 설계에서 시작',
     design: {
@@ -745,6 +766,20 @@ export function findMember(members, me) {
   if (me.name) {
     const hits = list.filter(([, m]) => m.name === me.name)
     if (hits.length === 1) return { key: hits[0][0], ...hits[0][1] }
+  }
+  return null
+}
+
+/**
+ * 여러 반(데이터 세트) 중 이 학생의 자리 — 모둠이 정해진 첫 반. 모둠 결과 공유(학생·교사 화면)가 쓴다.
+ * @param {Array<{id, members}>} sets
+ * @param {{no?: string, name?: string, emailHash?: string}} me
+ * @returns {{set, team: number}|null}
+ */
+export function findPlacement(sets, me) {
+  for (const s of sets || []) {
+    const m = findMember(s.members, me)
+    if (m?.team && !m.missing) return { set: s, team: m.team }
   }
   return null
 }

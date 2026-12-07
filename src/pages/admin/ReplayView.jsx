@@ -8,6 +8,7 @@ import ExperimentReport from '../../components/experiment/ExperimentReport.jsx'
 import AnnotatedAnswer from '../../components/feedback/AnnotatedAnswer.jsx'
 import RevisionCompare from '../../components/feedback/RevisionCompare.jsx'
 import { subscribeExperimentResult } from '../../services/experiments.js'
+import { useTeamExperimentResults } from '../../hooks/useTeamExperimentResults.js'
 import { saveFeedbackNotes, setFeedbackReleased, subscribeFeedback } from '../../services/feedback.js'
 import AppHeader from '../../components/brand/AppHeader.jsx'
 import SketchCanvas, { PromptInk } from '../../components/sketch/SketchCanvas.jsx'
@@ -255,6 +256,10 @@ export default function ReplayView() {
     if (!hasExperiment) return
     return subscribeExperimentResult(assignmentId, uid, setExperimentResult)
   }, [hasExperiment, assignmentId, uid])
+  // 모둠 결과 공유 — 이 학생의 개인 결과가 없으면 공동 데이터 모둠의 결과
+  const teamStudent = useMemo(() => (submission ? [{ uid, email: submission.studentEmail, name: submission.studentName }] : []), [uid, submission?.studentEmail, submission?.studentName])
+  const teamResultMap = useTeamExperimentResults(assignmentId, hasExperiment && Boolean(assignment?.dataCollection?.design), teamStudent)
+  const shownExperiment = experimentResult || teamResultMap[uid] || experimentResult
 
   // 포스트잇 피드백 — 교사만 쓰고, 학생은 "피드백 공개" 뒤에만 읽는다(services/feedback.js).
   // 피드백 모드에선 재생 패널을 접고 답안을 넓게 펴서 오른쪽 여백에 노트를 띄운다.
@@ -389,7 +394,7 @@ export default function ReplayView() {
           heading: sec.heading,
           // 실험 결과 섹션은 제출된 보고서 PNG(학생이 정한 배치 그대로)를 그림으로 넣는다
           html: sec.type === 'experiment'
-            ? (experimentResult?.pngUrl ? `<p><img src="${experimentResult.pngUrl}" alt="실험 보고서"></p>` : '<p>(실험 결과 미제출)</p>')
+            ? (shownExperiment?.pngUrl ? `<p><img src="${shownExperiment.pngUrl}" alt="실험 보고서"></p>` : '<p>(실험 결과 미제출)</p>')
             : sec.type === 'dataset'
               ? '<p>(공동 데이터 — 반 전체 데이터표는 공동 데이터 화면에서 내려받기)</p>'
               : submission?.sections?.[sec.id]?.text || ''
@@ -455,10 +460,10 @@ export default function ReplayView() {
               {hasExperiment && (
                 <div className="mb-4 bg-white rounded-2xl border border-gray-200 p-5 print:border-0 print:p-0">
                   <h2 className="text-sm font-bold text-gray-700 mb-3">🎥 실험 결과</h2>
-                  {experimentResult === undefined ? (
+                  {shownExperiment === undefined ? (
                     <p className="text-sm text-gray-300">불러오는 중...</p>
-                  ) : experimentResult ? (
-                    <ExperimentReport result={experimentResult} />
+                  ) : shownExperiment ? (
+                    <ExperimentReport result={shownExperiment} />
                   ) : (
                     <p className="text-sm text-gray-400">아직 실험 결과를 제출하지 않았습니다.</p>
                   )}
@@ -505,7 +510,7 @@ export default function ReplayView() {
                     usesSections={usesSections}
                     template={template}
                     submission={submission}
-                    experimentResult={experimentResult}
+                    experimentResult={shownExperiment}
                     notes={notes}
                     editable={feedbackMode}
                     onCreate={handleCreateNote}

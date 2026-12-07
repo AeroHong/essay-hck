@@ -50,6 +50,16 @@ service firebase.storage {
         experimentOpen(aid, uid);
     }
 
+    // 모둠 실험 결과 그래프 PNG(firestore.rules의 essayTeamResults와 짝) — teamResults/{aid}/{setId}-{team}.png.
+    // 모둠원 누구나 덮어쓸 수 있고, 배정이 마감되면 잠긴다.
+    match /teamResults/{aid}/{file} {
+      allow read: if request.auth != null;
+      allow write: if request.auth != null &&
+        request.resource.size < 10 * 1024 * 1024 &&
+        request.resource.contentType == 'image/png' &&
+        firestore.get(/databases/(default)/documents/essayAssignments/$(aid)).data.status != 'closed';
+    }
+
     // firestore.rules의 validExperimentWrite와 같은 잠금 — 보고서를 제출했거나 배정이
     // 마감되면 이미 올라간 PNG도 바꿀 수 없다.
     function experimentOpen(aid, uid) {

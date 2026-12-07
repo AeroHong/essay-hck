@@ -4,6 +4,7 @@ import { useAuth } from '../../App.jsx'
 import { getAssignment, getAssignmentClassrooms, getPassage, subscribeSubmissions } from '../../services/essay.js'
 import { getTemplate, TEMPLATE_KIND_QUESTION_SET } from '../../services/reportTemplates.js'
 import { subscribeExperimentResults } from '../../services/experiments.js'
+import { useTeamExperimentResults } from '../../hooks/useTeamExperimentResults.js'
 import ExperimentReport from '../../components/experiment/ExperimentReport.jsx'
 import SketchCanvas, { PromptInk } from '../../components/sketch/SketchCanvas.jsx'
 import { PROMPT_BOX_CLASS, GROUP_BOX_CLASS } from '../../components/sketch/promptBoxes.js'
@@ -75,6 +76,9 @@ export default function PrintSubmissions() {
     if (!hasExperiment || !user) return
     return subscribeExperimentResults(assignmentId, setExperimentResults, user.uid)
   }, [hasExperiment, assignmentId, user])
+  // 모둠 결과 공유 — 개인 결과가 없으면 그 학생 모둠의 결과
+  const teamStudents = useMemo(() => (submissions || []).map(s => ({ uid: s.studentUid, email: s.studentEmail, name: s.studentName })), [submissions])
+  const teamExperimentResults = useTeamExperimentResults(assignmentId, hasExperiment && Boolean(assignment?.dataCollection?.design), teamStudents)
 
   const usesSections = assignment?.responseType === 'structured' || assignment?.responseType === 'essay_calculator'
   const isGradable = isGradingEnabled(assignment)
@@ -253,7 +257,7 @@ export default function PrintSubmissions() {
             descriptionIsRich={descriptionIsRich}
             includeScore={includeScore && isGradable}
             totalMax={totalMax}
-            experimentResult={experimentResults[entry.sub.studentUid]}
+            experimentResult={experimentResults[entry.sub.studentUid] || teamExperimentResults[entry.sub.studentUid]}
           />
         ))}
       </div>

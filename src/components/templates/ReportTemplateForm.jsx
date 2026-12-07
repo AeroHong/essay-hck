@@ -1,5 +1,6 @@
 import React from 'react'
 import { isAutoSection } from '../../utils/sectionTypes.js'
+import { normalizeTableSpec, linesToList, listToLines } from '../../utils/tableAnswer.js'
 
 // 보고서 양식 편집 폼(제목·설명·그룹/응답) — 양식 편집 화면(TemplateEditor)과 배정 화면의
 // '이 배정용으로 고치기' 시트가 같이 쓴다. 상태(form)는 부르는 쪽이 갖고, 여기서는 그리고 고치기만 한다.
@@ -58,11 +59,13 @@ export function toEditorForm(t) {
 export function formToTemplate(form) {
   if (!form.title.trim()) return { error: '양식 제목을 입력해주세요.' }
   const sections = form.sections
-    .filter(s => s.heading.trim() || s.groupLabel.trim() || isAutoSection(s))
+    .filter(s => s.heading.trim() || s.groupLabel.trim() || isAutoSection(s) || s.type === 'table')
     .map(s => ({
       id: s.id,
       // 'experiment'(Motion Tracker 실험 결과)·'dataset'(공동 데이터 학급 데이터표)은 입력란 없이 자동으로 채워진다
-      type: isAutoSection(s) ? s.type : 'text',
+      type: isAutoSection(s) || s.type === 'table' ? s.type : 'text',
+      // 표 입력: 행·열 제목(utils/tableAnswer.js)
+      ...(s.type === 'table' ? { table: normalizeTableSpec(s.table) } : {}),
       groupLabel: s.groupLabel.trim(),
       heading: s.heading.trim(),
       guidance: s.guidance.trim(),
@@ -214,11 +217,13 @@ export default function ReportTemplateForm({ form, setForm, descriptionAction = 
 
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-xs text-gray-400">응답 종류</span>
-                      {[['text', '✍ 서술 입력'], ['experiment', '🎥 실험 결과 (자동 삽입)'], ['dataset', '📊 공동 데이터 (자동 삽입)']].map(([value, label]) => (
+                      {[['text', '✍ 서술 입력'], ['table', '📋 표 입력'], ['experiment', '🔬 실험 결과 (자동 삽입)'], ['dataset', '📊 공동 데이터 (자동 삽입)']].map(([value, label]) => (
                         <button
                           key={value}
                           type="button"
-                          onClick={() => setSection(idx, { type: value })}
+                          onClick={() => setSection(idx, value === 'table' && !s.table
+                            ? { type: value, table: { corner: '', columns: ['측정값'], rows: ['', '', ''] } }
+                            : { type: value })}
                           className={`rounded-full border px-3 py-1 text-xs font-medium ${
                             (s.type || 'text') === value ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-gray-200 text-gray-500 hover:bg-gray-50'
                           }`}
@@ -233,6 +238,8 @@ export default function ReportTemplateForm({ form, setForm, descriptionAction = 
                         배정에서 "🔬 실험 도구 연결"을 켜야 동작합니다.
                       </p>
                     )}
+
+                    {s.type === 'table' && <TableSpecEditor spec={s.table} onChange={table => setSection(idx, { table })} />}
 
                     <div>
                       <label className="block text-xs text-gray-400 mb-1">소제목 (선택 — 비우면 그룹 라벨 아래 입력칸만 보입니다)</label>
@@ -288,6 +295,53 @@ export default function ReportTemplateForm({ form, setForm, descriptionAction = 
           </div>
           <button onClick={addGroup} className="mt-3 text-xs text-indigo-600 hover:text-indigo-800 font-medium">+ 새 그룹 추가</button>
         </div>
+    </div>
+  )
+}
+
+/**
+ * 표 입력 응답의 행·열 제목 편집 — 한 줄에 하나씩. 행 제목을 비우면 학생 표에 제목 열 없이 빈 행만 생긴다.
+ * 편집 중에는 줄을 그대로 두고(빈 줄 포함) 저장할 때 normalizeTableSpec으로 다듬는다.
+ */
+function TableSpecEditor({ spec, onChange }) {
+  const s = spec || {}
+  const set = patch => onChange({ ...s, ...patch })
+  const preview = normalizeTableSpec(s)
+  const box = 'w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:border-indigo-400 focus:outline-none resize-none'
+  return (
+    <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <label className="text-xs text-gray-500">
+          열 제목 (한 줄에 하나)
+          <textarea className={`${box} mt-1`} rows={4} value={listToLines(s.columns)} onChange={e => set({ columns: linesToList(e.target.value) })} placeholder={['측정 진동수(Hz)', '파장(m)', '계산한 음속(m/s)'].join('\n')} />
+        </label>
+        <label className="text-xs text-gray-500">
+          행 제목 (한 줄에 하나 · 비우면 빈 행)
+          <textarea className={`${box} mt-1`} rows={4} value={listToLines(s.rows)} onChange={e => set({ rows: linesToList(e.target.value) })} placeholder={['기본 진동', '2차', '3차', '평균'].join('\n')} />
+        </label>
+        <label className="text-xs text-gray-500">
+          왼쪽 위 칸 (선택)
+          <input className={`${box} mt-1`} value={s.corner || ''} onChange={e => set({ corner: e.target.value })} placeholder="정상파 모드" />
+          <span className="mt-2 block text-[11px] text-gray-400">학생은 칸에 숫자·글을 입력하고, 스프레드시트에서 여러 칸을 복사해 붙여넣을 수도 있어요.</span>
+        </label>
+      </div>
+      <p className="mt-2 text-[11px] font-semibold text-gray-400">학생 화면 미리보기 — {preview.rows.length}행 × {preview.columns.length}열</p>
+      <div className="mt-1 overflow-x-auto">
+        <table className="text-xs">
+          <tbody>
+            <tr>
+              {(preview.rows.some(Boolean) || preview.corner) && <td className="border border-gray-200 bg-slate-100 px-2 py-1 font-semibold">{preview.corner}</td>}
+              {preview.columns.map((c, i) => <td key={i} className="border border-gray-200 bg-slate-100 px-2 py-1 font-semibold">{c}</td>)}
+            </tr>
+            {preview.rows.map((r, i) => (
+              <tr key={i}>
+                {(preview.rows.some(Boolean) || preview.corner) && <td className="border border-gray-200 bg-slate-50 px-2 py-1 font-semibold">{r}</td>}
+                {preview.columns.map((_, j) => <td key={j} className="h-6 min-w-[70px] border border-gray-200 bg-white" />)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

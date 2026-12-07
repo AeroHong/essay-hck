@@ -38,7 +38,11 @@ export function useMyDataPlacement(assignmentId, user, userInfo, userRole) {
     return () => { alive = false }
   }, [user?.email])
 
-  useEffect(() => subscribeDataSets(assignmentId, list => setSets(list || [])), [assignmentId])
+  // assignmentId를 비워 부르면 구독하지 않는다(공동 데이터를 안 쓰는 배정에서 훅 순서를 지키려고)
+  useEffect(() => {
+    if (!assignmentId) { setSets(null); return }
+    return subscribeDataSets(assignmentId, list => setSets(list || []))
+  }, [assignmentId])
 
   // 다른 탭(입력 화면 ↔ 보고서)에서 교사 미리보기 모둠을 바꾸면 따라간다
   useEffect(() => {

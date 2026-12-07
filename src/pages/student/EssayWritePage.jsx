@@ -28,6 +28,8 @@ import FocusGuardOverlay from '../../components/FocusGuardOverlay.jsx'
 import ExperimentReport from '../../components/experiment/ExperimentReport.jsx'
 import AnnotatedAnswer from '../../components/feedback/AnnotatedAnswer.jsx'
 import { subscribeFeedback } from '../../services/feedback.js'
+import { subscribeTeamResult } from '../../services/teamResults.js'
+import { useMyDataPlacement } from '../../hooks/useMyDataPlacement.js'
 import { subscribeExperimentResult, buildExperimentUrl, EXPERIMENT_MODES, EXPERIMENT_TOOLS, experimentTool, SOUND_GENERATOR_URL } from '../../services/experiments.js'
 import { sectionHasAnswer } from '../../utils/sketch.js'
 import { isAutoSection } from '../../utils/sectionTypes.js'
@@ -263,6 +265,20 @@ export default function EssayWritePage() {
     return subscribeExperimentResult(assignmentId, user.uid, setExperimentResult)
   }, [hasExperiment, assignmentId, user])
 
+  // 모둠 결과 공유 — 공동 데이터도 쓰는 실험 배정이면, 내 반·모둠에서 누군가 낸 결과(essayTeamResults)를
+  // 내 결과로 쓴다. 내가 직접 낸 개인 결과가 있으면 그게 먼저다.
+  const teamShared = hasExperiment && Boolean(assignment?.dataCollection?.design)
+  const { placement: dataPlacement } = useMyDataPlacement(teamShared ? assignmentId : null, user, userInfo, userRole)
+  const [teamResult, setTeamResult] = useState(null)
+  const placeSetId = dataPlacement?.set?.id
+  const placeTeam = dataPlacement?.team
+  useEffect(() => {
+    if (!teamShared || !placeSetId || !placeTeam) { setTeamResult(null); return }
+    return subscribeTeamResult(assignmentId, placeSetId, placeTeam, setTeamResult)
+  }, [teamShared, assignmentId, placeSetId, placeTeam])
+  // undefined = 아직 확인 중(개인 결과 구독 전)
+  const effectiveExperiment = experimentResult || teamResult || experimentResult
+
   // 내 제출물 실시간 구독 — 교사의 강제 제출·재열기·점수 공개가 새로고침 없이 반영된다.
   // 작성 중인 답안(text/sections 상태)은 건드리지 않고 submission 객체만 갱신한다 — 안 그러면
   // 자동저장 echo가 돌아올 때마다 입력 중인 내용이 덮여 커서가 튄다.
@@ -389,7 +405,7 @@ export default function EssayWritePage() {
     // 실험 결과 섹션은 글을 쓰는 칸이 아니라 제외 — 실험 제출 여부는 experimentMissing이 따로 본다
     ? (template?.sections || []).filter(s => !isAutoSection(s) && s.required && !sectionHasAnswer(sections[s.id], htmlToPlainText(sections[s.id]?.text || '')))
     : []
-  const experimentMissing = hasExperiment && assignment.experiment.required !== false && !experimentResult
+  const experimentMissing = hasExperiment && assignment.experiment.required !== false && !effectiveExperiment
   const canSubmit = !experimentMissing && (usesSections
     ? requiredMissing.length === 0
     : htmlToPlainText(text).trim().length > 0)
@@ -682,10 +698,11 @@ export default function EssayWritePage() {
                 {hasExperiment && (
                   <ExperimentCard
                     experiment={assignment.experiment}
-                    result={experimentResult}
+                    result={effectiveExperiment}
                     locked={locked}
                     onStart={handleStartExperiment}
                     inReport={usesSections && (template?.sections || []).some(s => s.type === 'experiment')}
+                    teamShared={teamShared}
                   />
                 )}
 
@@ -734,7 +751,7 @@ export default function EssayWritePage() {
                       template={template}
                       submission={submission}
                       content={feedbackBaseline}
-                      experimentResult={experimentResult}
+                      experimentResult={effectiveExperiment}
                       notes={feedbackNotes}
                     />
                   </div>
@@ -749,7 +766,7 @@ export default function EssayWritePage() {
                     logPaste={logPaste}
                     logInk={locked ? undefined : handleLogInk}
                     scores={sectionScores}
-                    experimentResult={experimentResult}
+                    experimentResult={effectiveExperiment}
                     assignment={assignment}
                   />
                 ) : (
@@ -851,7 +868,7 @@ export default function EssayWritePage() {
 }
 
 /** 작성 화면 위쪽의 실험 카드 — 시작/다시 하기 버튼과 제출된 결과 요약. */
-function ExperimentCard({ experiment, result, locked, onStart, inReport = false }) {
+function ExperimentCard({ experiment, result, locked, onStart, inReport = false, teamShared = false }) {
   const modeLabel = EXPERIMENT_MODES[experiment.mode]?.short || '영상 분석'
   const tool = experimentTool(experiment)
   const toolInfo = EXPERIMENT_TOOLS[tool] || EXPERIMENT_TOOLS['motion-tracker']
@@ -876,7 +893,7 @@ function ExperimentCard({ experiment, result, locked, onStart, inReport = false 
       {!done && result !== undefined && (
         <p className="mt-1.5 text-xs text-gray-500">
           {tool === 'sound-lab'
-            ? <>[실험 시작]을 누르면 이 기기에서 <b>소리 측정기</b>가 열립니다. 소리는 다른 기기에서 <a href={SOUND_GENERATOR_URL} target="_blank" rel="noopener noreferrer" className="font-semibold text-indigo-600 underline">소리 발생기</a>로 내세요. 측정 후 공명 후보를 고르고 <b>"과제에 결과 제출"</b>을 누른 뒤 이 화면으로 돌아오세요.</>
+            ? <>[실험 시작]을 누르면 이 기기에서 <b>소리 측정기</b>가 열립니다. 소리는 다른 기기에서 <a href={SOUND_GENERATOR_URL} target="_blank" rel="noopener noreferrer" className="font-semibold text-indigo-600 underline">소리 발생기</a>로 내세요. 측정 후 공명 후보를 고르고 <b>"과제에 결과 제출"</b>을 누른 뒤 이 화면으로 돌아오세요.{teamShared && <> <b>모둠에서 한 명만 내면</b> 모둠원 모두의 보고서에 들어가요.</>}</>
             : <>[실험 시작]을 누르면 Motion Tracker가 열립니다. 영상을 분석한 뒤 결과 화면에서 <b>"과제에 결과 제출"</b>을 누르고 이 화면으로 돌아오세요.</>}
         </p>
       )}

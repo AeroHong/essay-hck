@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ref, onValue } from 'firebase/database'
 import { useAuth } from '../../App.jsx'
@@ -19,6 +19,7 @@ import LeaveAlerts from '../../components/LeaveAlerts.jsx'
 import { isFocusGuardActive, formatDuration } from '../../utils/focusGuard.js'
 import ExperimentReport from '../../components/experiment/ExperimentReport.jsx'
 import { subscribeExperimentResults, experimentSummary } from '../../services/experiments.js'
+import { useTeamExperimentResults } from '../../hooks/useTeamExperimentResults.js'
 import { sectionHasAnswer } from '../../utils/sketch.js'
 import { hasClassroomConfig, signInToClassroom, listMyCourses, createCourseWork, updateCourseWorkDescription, courseWorkExists, getClassroomErrorMessage, getCourseStudentCount, listCourseStudents, isClassroomConnected, hasEmailScope } from '../../services/classroom.js'
 import AppHeader from '../../components/brand/AppHeader.jsx'
@@ -160,6 +161,10 @@ export default function AssignmentDashboard() {
     if (!hasExperiment || !assignmentId || !user) return
     return subscribeExperimentResults(assignmentId, setExperimentResults, user.uid)
   }, [hasExperiment, assignmentId, user])
+  // 모둠 결과 공유(소리 측정기 등) — 공동 데이터 모둠의 결과를 그 모둠 학생 결과로 본다. 개인 결과가 먼저.
+  const teamStudents = useMemo(() => submissions.map(s => ({ uid: s.studentUid, email: s.studentEmail, name: s.studentName })), [submissions])
+  const teamExperimentResults = useTeamExperimentResults(assignmentId, hasExperiment && Boolean(assignment?.dataCollection?.design), teamStudents)
+  const mergedExperimentResults = useMemo(() => ({ ...teamExperimentResults, ...experimentResults }), [teamExperimentResults, experimentResults])
 
   // 교사 메모 — 학생은 못 읽는 별도 컬렉션(essayTeacherMemos). {제출물 ID: 메모}
   const [memos, setMemos] = useState({})
@@ -658,7 +663,7 @@ export default function AssignmentDashboard() {
       .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'ko'))
     : []
   const submittedCount = filteredSubmissions.filter(s => s.status === 'submitted').length
-  const experimentDoneCount = filteredSubmissions.filter(s => experimentResults[s.studentUid]).length
+  const experimentDoneCount = filteredSubmissions.filter(s => mergedExperimentResults[s.studentUid]).length
   const lateCount = filteredSubmissions.filter(s => isLateSubmission(s, assignment)).length
 
   const isStructured = assignment?.responseType === 'structured'
@@ -1314,15 +1319,15 @@ export default function AssignmentDashboard() {
                       )}
                       {hasExperiment && (
                         <td className="px-4 py-3 text-xs">
-                          {experimentResults[sub.studentUid] ? (
+                          {mergedExperimentResults[sub.studentUid] ? (
                             <button
-                              onClick={(e) => { e.stopPropagation(); setExperimentTarget({ sub, result: experimentResults[sub.studentUid] }) }}
+                              onClick={(e) => { e.stopPropagation(); setExperimentTarget({ sub, result: mergedExperimentResults[sub.studentUid] }) }}
                               className="rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-1 text-left text-emerald-700 hover:bg-emerald-100"
                               title="실험 결과 보기"
                             >
-                              <span className="block font-medium">✓ {formatTime(experimentResults[sub.studentUid].updatedAt)}</span>
+                              <span className="block font-medium">✓ {formatTime(mergedExperimentResults[sub.studentUid].updatedAt)}</span>
                               <span className="block tabular-nums text-emerald-600">
-                                {experimentSummary(experimentResults[sub.studentUid])}
+                                {experimentSummary(mergedExperimentResults[sub.studentUid])}
                               </span>
                             </button>
                           ) : (

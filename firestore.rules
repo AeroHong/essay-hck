@@ -177,6 +177,35 @@ service cloud.firestore {
         (!exists(subPath) || get(subPath).data.status != 'submitted');
     }
 
+    // 모둠 실험 결과(services/teamResults.js) — 소리 측정기처럼 모둠에 기기가 한 대인 실험은
+    // 모둠원 한 명이 내면 공동 데이터의 같은 반·모둠 학생 보고서에 모두 들어간다.
+    // 쓰기는 motion-tracking/public/js/essayBridge.js(submitTeamSoundResult). 문서 ID {aid}__{setId}__{team}.
+    // 읽기: 로그인한 사용자(같은 반이 함께 봄 — 이메일은 넣지 않는다).
+    // 쓰기: 배정이 열려 있고, 그 배정의 데이터 세트가 '수집 중'일 때, 제출자를 본인으로 남겨야 한다.
+    // 모둠 소속은 확인하지 않는다(공동 데이터 측정 행과 같은 교실 안 신뢰 + 제출자 기록).
+    match /essayTeamResults/{id} {
+      allow read: if request.auth != null;
+      allow create, update: if request.auth != null && (validTeamResultWrite(id) ||
+        (resource != null && (isAdmin() || (isTeacher() && resource.data.teacherUid == request.auth.uid))));
+      allow delete: if request.auth != null &&
+        (isAdmin() || (isTeacher() && resource.data.teacherUid == request.auth.uid));
+    }
+
+    function validTeamResultWrite(id) {
+      let data = request.resource.data;
+      let aid = data.assignmentId;
+      let assignment = get(/databases/$(database)/documents/essayAssignments/$(aid)).data;
+      let set = get(/databases/$(database)/documents/essayDataSets/$(data.setId)).data;
+      return data.team is int && data.team >= 1 && data.team <= 30 &&
+        id == aid + '__' + data.setId + '__' + string(data.team) &&
+        set.assignmentId == aid &&
+        set.status == 'collecting' &&
+        assignment.status != 'closed' &&
+        data.teacherUid == assignment.createdBy &&
+        data.submittedBy == request.auth.uid &&
+        !('studentEmail' in data);
+    }
+
     // 공동 데이터 수집(services/dataSets.js) — 배정 하나에 반마다 데이터 세트 하나.
     // 읽기: 로그인한 사용자 전체(반 학생이 모둠 명단·학급 데이터표를 함께 본다 — 성적은 저장하지 않음).
     // 쓰기: 세트 문서는 그 배정의 교사만. 측정 행은 학생도 쓰되, 수집 중·배정 열림일 때만, 정해진 필드만,

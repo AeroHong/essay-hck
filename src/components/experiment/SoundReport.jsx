@@ -13,6 +13,11 @@ export default function SoundReport({ result, compact = false }) {
 
   return (
     <div className="space-y-3">
+      {result.setId && (
+        <p className="rounded-lg bg-emerald-50 px-3 py-1.5 text-xs text-emerald-800">
+          🧑‍🤝‍🧑 {result.setLabel ? `${result.setLabel} · ` : ''}{result.team}모둠 결과{result.submittedByName ? ` — ${result.submittedByName} 제출` : ''}
+        </p>
+      )}
       {result.pngUrl && (
         <a href={result.pngUrl} target="_blank" rel="noopener noreferrer" className="block">
           <img src={result.pngUrl} alt="진동수-세기 그래프" className="w-full rounded-lg border border-gray-200 bg-[#0a0e15]" loading="lazy" />
