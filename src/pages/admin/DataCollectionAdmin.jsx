@@ -2,9 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../../App.jsx'
 import { getAssignment, getAssignmentClassrooms } from '../../services/essay.js'
-import { subscribeDataSets, createDataSet, updateDataSet, deleteDataSet, subscribeRows, setMemberTeam, removeMember, putMember } from '../../services/dataSets.js'
+import { subscribeDataSets, createDataSet, updateDataSet, deleteDataSet, subscribeRows, setMemberTeam, removeMember, putMember, listCourseGroupings } from '../../services/dataSets.js'
 import { signInToClassroom, listCourseStudents, isClassroomConnected, hasEmailScope, getClassroomErrorMessage } from '../../services/classroom.js'
-import { memberKey, mergeRosterMembers, groupMembersByTeam } from '../../utils/dataCollection.js'
+import { memberKey, mergeRosterMembers, groupMembersByTeam, applyTeamsFrom, groupedCount } from '../../utils/dataCollection.js'
 import { emailHash } from '../../utils/emailHash.js'
 import AppHeader from '../../components/brand/AppHeader.jsx'
 import GroupingImport from '../../components/data/GroupingImport.jsx'
@@ -87,16 +87,28 @@ export default function DataCollectionAdmin() {
     try {
       let firstId = ''
       let total = 0
+      let reused = 0
+      // 같은 수업으로 만든 다른 배정의 모둠 편성 — 있으면 그대로 쓸지 묻는다
+      const previous = await listCourseGroupings(assignment.createdBy, unlinkedCourses.map(c => c.courseId), assignment.id).catch(err => {
+        console.warn('이전 모둠 편성 조회 실패:', err)
+        return []
+      })
       for (const c of unlinkedCourses) {
         const roster = await fetchRosterHashed(c.courseId)
-        const { members } = mergeRosterMembers({}, roster)
+        let { members } = mergeRosterMembers({}, roster)
+        const prev = previous.find(p => p.courseId === c.courseId)
+        if (prev && window.confirm(`'${c.courseName || c.courseId}' 수업은 다른 배정 '${prev.assignmentTitle}'에서 모둠을 나눈 적이 있어요 (${groupedCount(prev.members)}명).
+그 모둠 편성을 그대로 가져올까요?`)) {
+          members = applyTeamsFrom(members, prev.members).members
+          reused += 1
+        }
         const id = await createDataSet(assignment, c.courseName || c.courseId, { courseId: c.courseId, courseName: c.courseName || '', members })
         if (!firstId) firstId = id
         total += roster.length
       }
       if (firstId) setSelectedId(firstId)
       setTab('members')
-      setNotice({ tone: 'ok', text: `Classroom 수업 ${unlinkedCourses.length}개로 반을 만들고 학생 ${total}명을 불러왔어요. 이제 모둠을 나누세요.` })
+      setNotice({ tone: 'ok', text: `Classroom 수업 ${unlinkedCourses.length}개로 반을 만들고 학생 ${total}명을 불러왔어요. ${reused ? `${reused}개 반은 이전 배정의 모둠 편성을 가져왔어요 — 확인해 보세요.` : '이제 모둠을 나누세요.'}` })
     } catch (err) {
       console.error('Classroom 반 만들기 실패:', err)
       setNotice({ tone: 'err', text: errorText(err, '명단 조회') })
@@ -229,6 +241,35 @@ function MembersPanel({ set, design, classrooms, sets }) {
   const members = set.members || {}
   const linkableCourses = classrooms.filter(c => !sets.some(s => s.courseId === c.courseId))
 
+  // 같은 Classroom 수업으로 만든 다른 배정의 모둠 편성(Classroom 연결 반에서만)
+  const [sources, setSources] = useState([])
+  const [sourceId, setSourceId] = useState('')
+  useEffect(() => {
+    setSources([]); setSourceId('')
+    if (!set.courseId) return
+    let alive = true
+    listCourseGroupings(set.teacherUid, [set.courseId], set.assignmentId)
+      .then(list => { if (alive) { setSources(list); setSourceId(list[0]?.id || '') } })
+      .catch(err => console.warn('다른 배정 모둠 편성 조회 실패:', err))
+    return () => { alive = false }
+  }, [set.id, set.courseId, set.teacherUid, set.assignmentId])
+
+  async function reuseGrouping() {
+    const src = sources.find(x => x.id === sourceId)
+    if (!src) return
+    const { members: next, matched, unmatched, maxTeam } = applyTeamsFrom(members, src.members)
+    const over = maxTeam > teamCount ? `
+※ 가져오는 편성은 ${maxTeam}모둠까지 있는데 이 배정은 ${teamCount}모둠이에요. 설계에서 모둠 수를 늘려야 모두 보여요.` : ''
+    if (groupedCount(members) && !window.confirm(`지금 모둠 편성을 '${src.assignmentTitle}'의 편성으로 바꿀까요?
+같은 학생 ${matched}명은 그 모둠으로, 나머지 ${unmatched}명은 '모둠 없음'으로 가요.${over}`)) return
+    try {
+      await save(next)
+      setNotice({ tone: 'ok', text: `'${src.assignmentTitle}'의 모둠 편성을 가져왔어요 — ${matched}명 배정${unmatched ? `, ${unmatched}명은 '모둠 없음'(새로 온 학생 등)` : ''}.${over ? ` ${maxTeam}모둠까지 있어 설계의 모둠 수를 확인하세요.` : ''}` })
+    } catch (err) {
+      fail(err)
+    }
+  }
+
   const byTeam = useMemo(() => groupMembersByTeam(members, teamCount), [members, teamCount])
 
   // 명단 전체 저장은 '모둠 나누기'(한꺼번에 바꿈)에서만. 한 명씩 고칠 때는 그 학생 칸만 저장해서
@@ -341,6 +382,16 @@ function MembersPanel({ set, design, classrooms, sets }) {
         <button onClick={() => setImporting(true)} disabled={!Object.keys(members).length && Boolean(set.courseId)} className="rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white hover:bg-indigo-700 disabled:opacity-40">
           {Object.values(members).some(m => m.emailHash) ? '🔀 모둠 나누기 (성적 파일 · 학번 순)' : '📥 모둠 편성 가져오기 (명단·성적 파일)'}
         </button>
+        {sources.length > 0 && (
+          <span className="flex items-center gap-1.5">
+            <select value={sourceId} onChange={e => setSourceId(e.target.value)} className="max-w-[16rem] rounded-lg border border-gray-200 px-2 py-2 text-sm" title="같은 Classroom 수업으로 만든 다른 배정의 모둠 편성">
+              {sources.map(x => <option key={x.id} value={x.id}>{x.assignmentTitle} · {groupedCount(x.members)}명</option>)}
+            </select>
+            <button onClick={reuseGrouping} className="rounded-xl border border-indigo-300 bg-white px-3 py-2 text-sm font-bold text-indigo-700 hover:bg-indigo-50">
+              📋 이 모둠 편성 가져오기
+            </button>
+          </span>
+        )}
         <span className="ml-auto flex gap-1.5">
           {[['overview', '🖨 전체 모둠표'], ['cards', '🖨 모둠별 명단']].map(([kind, label]) => (
             <a

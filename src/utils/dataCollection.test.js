@@ -356,3 +356,29 @@ describe('모둠별로 나누기(편성표 인쇄)', () => {
     expect(r.missing.map(m => m.key)).toEqual(['d'])
   })
 })
+
+describe('applyTeamsFrom — 다른 배정의 모둠 편성 옮기기', () => {
+  it('같은 학생(해시 키·학번)은 그 모둠으로, 나머지는 모둠 없음, 명단에 없는 학생은 그대로', async () => {
+    const { applyTeamsFrom } = await import('./dataCollection.js')
+    const mine = {
+      'h:aa': { no: '10101', name: '가', emailHash: 'aa', team: 2 },
+      'h:bb': { no: '10102', name: '나', emailHash: 'bb', team: null },
+      'h:cc': { no: '10103', name: '다', emailHash: 'cc', team: 1 }, // 원본에 없음(새로 온 학생)
+      '10104': { no: '10104', name: '라', team: null }, // 직접 넣은 학생 — 학번으로
+      'h:dd': { no: '10105', name: '마', emailHash: 'dd', team: 3, missing: true }
+    }
+    const src = {
+      'h:aa': { no: '10101', team: 5 },
+      'h:bb': { no: '10102', team: 1 },
+      'h:zz': { no: '10104', team: 4 },
+      'h:dd': { no: '10105', team: 2 }
+    }
+    const r = applyTeamsFrom(mine, src)
+    expect(r.members['h:aa'].team).toBe(5)
+    expect(r.members['h:bb'].team).toBe(1)
+    expect(r.members['h:cc'].team).toBe(null)
+    expect(r.members['10104'].team).toBe(4)
+    expect(r.members['h:dd']).toEqual(mine['h:dd'])
+    expect([r.matched, r.unmatched, r.maxTeam]).toEqual([3, 1, 5])
+  })
+})

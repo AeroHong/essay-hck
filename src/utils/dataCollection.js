@@ -803,6 +803,31 @@ function splitNoName(raw) {
  * @param {Array<{emailHash: string, displayName: string}>} roster Classroom 학생(이메일은 해시로)
  * @returns {{members: Record<string, object>, added: number, missing: number}}
  */
+/**
+ * 다른 배정(같은 Classroom 수업)의 모둠 편성을 이 반 명단에 옮긴다 — 같은 학생(이메일 해시 키, 없으면 학번)이면
+ * 그 모둠으로, 원본에 없거나 모둠이 없던 학생은 '모둠 없음'. 명단(누가 있는지)은 이 반 것을 그대로 둔다.
+ * @returns {{members, matched: number, unmatched: number, maxTeam: number}}
+ */
+export function applyTeamsFrom(members, sourceMembers) {
+  const src = sourceMembers || {}
+  const byNo = new Map(Object.values(src).filter(m => m.no && m.team && !m.missing).map(m => [m.no, m.team]))
+  const next = {}
+  let matched = 0
+  let unmatched = 0
+  let maxTeam = 0
+  for (const [k, m] of Object.entries(members || {})) {
+    if (m.missing) { next[k] = m; continue }
+    const s = src[k]
+    const team = (s && !s.missing && s.team) || (!m.emailHash && m.no && byNo.get(m.no)) || null
+    if (team) { matched += 1; maxTeam = Math.max(maxTeam, team) } else unmatched += 1
+    next[k] = { ...m, team }
+  }
+  return { members: next, matched, unmatched, maxTeam }
+}
+
+/** 편성 원본에서 모둠이 정해진 학생 수 */
+export const groupedCount = members => Object.values(members || {}).filter(m => m.team && !m.missing).length
+
 export function mergeRosterMembers(members, roster) {
   const next = { ...(members || {}) }
   const seen = new Set()

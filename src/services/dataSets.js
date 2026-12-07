@@ -1,5 +1,5 @@
 import {
-  addDoc, collection, deleteDoc, deleteField, doc, FieldPath, getDocs, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch
+  addDoc, collection, deleteDoc, deleteField, doc, FieldPath, getDoc, getDocs, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, writeBatch
 } from 'firebase/firestore'
 import { auth, db } from '../firebase.js'
 
@@ -14,6 +14,29 @@ import { auth, db } from '../firebase.js'
 // 잠금 규칙(수집 중·배정 열림·교사 전용 필드)은 firestore.rules가 강제한다.
 
 const SETS = 'essayDataSets'
+
+/**
+ * 같은 Classroom 수업으로 만든 내 다른 배정의 반(모둠 편성) — 새 배정에서 편성을 다시 쓰려고.
+ * 모둠이 정해진 학생이 있는 반만, 최근 수정 순. 배정 제목을 붙인다.
+ * @returns {Promise<Array<{id, label, courseId, members, assignmentId, assignmentTitle, updatedAt}>>}
+ */
+export async function listCourseGroupings(teacherUid, courseIds, excludeAssignmentId) {
+  const ids = [...new Set((courseIds || []).filter(Boolean))]
+  if (!teacherUid || !ids.length) return []
+  // 교사 한 명의 반은 많지 않아 수업 거르기는 브라우저에서(복합 색인 없이)
+  const snap = await getDocs(query(collection(db, SETS), where('teacherUid', '==', teacherUid)))
+  const list = snap.docs.map(d => ({ id: d.id, ...d.data() }))
+    .filter(s => ids.includes(s.courseId) && s.assignmentId !== excludeAssignmentId &&
+      Object.values(s.members || {}).some(m => m.team && !m.missing))
+  const titles = {}
+  await Promise.all([...new Set(list.map(s => s.assignmentId))].map(async aid => {
+    const a = await getDoc(doc(db, 'essayAssignments', aid)).catch(() => null)
+    titles[aid] = a?.exists() ? (a.data().title || '제목 없는 배정') : '지운 배정'
+  }))
+  return list
+    .map(s => ({ ...s, assignmentTitle: titles[s.assignmentId] }))
+    .sort((a, b) => (b.updatedAt?.toMillis?.() || 0) - (a.updatedAt?.toMillis?.() || 0))
+}
 
 /** 배정의 데이터 세트(반) 목록 실시간 구독 — 반 이름 순 */
 export function subscribeDataSets(assignmentId, callback) {
