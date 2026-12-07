@@ -177,6 +177,24 @@ service cloud.firestore {
         (!exists(subPath) || get(subPath).data.status != 'submitted');
     }
 
+    // 소리 측정기 측정값 임시 저장 — 제출 전 기록이 날아가지 않게 측정기가 계속 덮어쓴다
+    // (motion-tracking/public/js/essayBridge.js saveSoundDraft). 문서 ID {aid}__{uid}.
+    // 본인만 쓰고, 본인과 배정 교사가 읽는다. 없는 문서 조회도 허용(처음 열 때 확인).
+    match /essaySoundDrafts/{id} {
+      allow get: if request.auth != null && (resource == null ||
+        resource.data.uid == request.auth.uid || isAdmin() ||
+        (isTeacher() && resource.data.teacherUid == request.auth.uid));
+      allow list: if request.auth != null &&
+        (isAdmin() || (isTeacher() && resource.data.teacherUid == request.auth.uid));
+      allow create, update: if request.auth != null &&
+        request.resource.data.uid == request.auth.uid &&
+        id == request.resource.data.assignmentId + '__' + request.auth.uid &&
+        request.resource.data.teacherUid ==
+          get(/databases/$(database)/documents/essayAssignments/$(request.resource.data.assignmentId)).data.createdBy;
+      allow delete: if request.auth != null && (resource.data.uid == request.auth.uid || isAdmin() ||
+        (isTeacher() && resource.data.teacherUid == request.auth.uid));
+    }
+
     // 모둠 실험 결과(services/teamResults.js) — 소리 측정기처럼 모둠에 기기가 한 대인 실험은
     // 모둠원 한 명이 내면 공동 데이터의 같은 반·모둠 학생 보고서에 모두 들어간다.
     // 쓰기는 motion-tracking/public/js/essayBridge.js(submitTeamSoundResult). 문서 ID {aid}__{setId}__{team}.
