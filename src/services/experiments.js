@@ -10,17 +10,19 @@ import { db } from '../firebase.js'
 export const MOTION_TRACKER_URL = 'https://motion-tracking.web.app/'
 export const SOUND_METER_URL = 'https://motion-tracking.web.app/sound/meter.html'
 export const SOUND_GENERATOR_URL = 'https://motion-tracking.web.app/sound/generator.html'
+// 소리 실험 첫 화면 — 모둠 임무(발생기·측정기)를 고른다. 과제 연결 정보는 여기서 측정기로 이어진다.
+export const SOUND_HOME_URL = 'https://motion-tracking.web.app/sound/'
 
 /** 실험 도구 — 결과 문서의 tool 값과 같다. */
 export const EXPERIMENT_TOOLS = {
   'motion-tracker': { label: 'Motion Tracker (영상 분석)', icon: '🎥', url: MOTION_TRACKER_URL, appName: 'Motion Tracker' },
-  'sound-lab': { label: '소리 측정기', icon: '🔊', url: SOUND_METER_URL, appName: '소리 측정기' }
+  'sound-lab': { label: '소리 실험 도구', icon: '🔊', url: SOUND_HOME_URL, appName: '소리 실험 도구' }
 }
 
 /** 배정에 연결할 수 있는 실험(모드) — AssignmentEditor 선택지와 학생 카드 문구에 함께 쓴다. */
 export const EXPERIMENT_MODES = {
   free: { label: '🎥 자유 물체 운동 (포물선 운동) — 영상 분석', short: '자유 물체 운동 (포물선 운동)', tool: 'motion-tracker' },
-  resonance: { label: '🔊 소리 공명 측정 (정상파) — 소리 측정기', short: '소리 공명 측정 (정상파)', tool: 'sound-lab' }
+  resonance: { label: '🔊 소리 공명 측정 (정상파) — 소리 발생기·측정기', short: '소리 공명 측정 (정상파)', tool: 'sound-lab' }
 }
 
 /** 배정의 experiment 설정이 어떤 도구를 쓰는지 (예전 배정은 tool만 'motion-tracker'로 있음) */

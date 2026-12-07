@@ -30,7 +30,7 @@ import AnnotatedAnswer from '../../components/feedback/AnnotatedAnswer.jsx'
 import { subscribeFeedback } from '../../services/feedback.js'
 import { subscribeTeamResult } from '../../services/teamResults.js'
 import { useMyDataPlacement } from '../../hooks/useMyDataPlacement.js'
-import { subscribeExperimentResult, buildExperimentUrl, EXPERIMENT_MODES, EXPERIMENT_TOOLS, experimentTool, SOUND_GENERATOR_URL } from '../../services/experiments.js'
+import { subscribeExperimentResult, buildExperimentUrl, EXPERIMENT_MODES, EXPERIMENT_TOOLS, experimentTool } from '../../services/experiments.js'
 import { sectionHasAnswer } from '../../utils/sketch.js'
 import { isAutoSection } from '../../utils/sectionTypes.js'
 import { isGradingEnabled } from '../../utils/grading.js'
@@ -893,7 +893,7 @@ function ExperimentCard({ experiment, result, locked, onStart, inReport = false,
       {!done && result !== undefined && (
         <p className="mt-1.5 text-xs text-gray-500">
           {tool === 'sound-lab'
-            ? <>[실험 시작]을 누르면 이 기기에서 <b>소리 측정기</b>가 열립니다. 소리는 다른 기기에서 <a href={SOUND_GENERATOR_URL} target="_blank" rel="noopener noreferrer" className="font-semibold text-indigo-600 underline">소리 발생기</a>로 내세요. 측정 후 공명 후보를 고르고 <b>"과제에 결과 제출"</b>을 누른 뒤 이 화면으로 돌아오세요.{teamShared && <> <b>모둠에서 한 명만 내면</b> 모둠원 모두의 보고서에 들어가요.</>}</>
+            ? <>모둠에서 임무를 나눠요 — <b>🎵 발생기</b>(소리 내기) · <b>🎙️ 측정기</b>(그래프를 그리고 결과 제출) · <b>📝 데이터 입력</b>(공동 데이터 표에 측정값 입력). [실험 시작]을 누르고 내 임무를 고르세요. 측정기 담당은 공명 후보를 고른 뒤 <b>"과제에 결과 제출"</b>을 누르고 이 화면으로 돌아오세요.{teamShared && <> 측정기 담당 <b>한 명만 내면</b> 모둠원 모두의 보고서에 그래프가 들어가요.</>}</>
             : <>[실험 시작]을 누르면 Motion Tracker가 열립니다. 영상을 분석한 뒤 결과 화면에서 <b>"과제에 결과 제출"</b>을 누르고 이 화면으로 돌아오세요.</>}
         </p>
       )}
