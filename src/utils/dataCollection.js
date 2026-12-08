@@ -57,7 +57,7 @@ export const DESIGN_PRESETS = {
       factors: [{ symbol: 'P', label: '파이프 번호', unit: '번', levels: [1, 2, 3, 4, 5, 6, 7, 8], split: true }],
       constants: [],
       measures: [
-        { symbol: 'n', label: '정상파 모드', unit: '차', min: 1, max: 20, decimals: 0 },
+        { symbol: 'n', label: '정상파 모드', unit: '차', min: 0, max: null, decimals: 0 },
         { symbol: 'f', label: '공명 진동수', unit: 'Hz', min: 20, max: 5000, decimals: 1 },
         { symbol: 'L', label: '관의 길이', unit: 'm', min: 0, max: 3, decimals: 3 },
         { symbol: 'lam', label: '파장', unit: 'm', min: 0, max: 10, decimals: 3 },
