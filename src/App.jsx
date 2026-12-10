@@ -23,6 +23,7 @@ import TemplateEditor from './pages/admin/templates/TemplateEditor.jsx'
 import QuestionSetEditor from './pages/admin/templates/QuestionSetEditor.jsx'
 import HelpPage from './pages/admin/HelpPage.jsx'
 import TeacherRequestCard from './components/TeacherRequestCard.jsx'
+import AccountSwitcher from './components/AccountSwitcher.jsx'
 import { Logo } from './components/brand/Logo.jsx'
 
 // ─── Auth Context (physlab의 App.jsx와 동일한 패턴 — 같은 Firebase 프로젝트를 쓰므로 users/{uid}.role도 그대로 통한다) ──
@@ -173,6 +174,7 @@ function StudentHome() {
     <div className="flex items-center justify-center min-h-screen bg-canvas px-4 py-10">
       <div className="w-full max-w-md space-y-4">
         <div className="mb-2 flex justify-center"><Logo size={44} /></div>
+        <div className="flex justify-center"><AccountSwitcher user={user} /></div>
         <TeacherRequestCard
           state={requested ? 'requested' : requesting ? 'requesting' : 'idle'}
           error={error}
@@ -202,6 +204,7 @@ function PendingApproval() {
         <p className="text-gray-400 text-sm">
           {userInfo?.name || user?.displayName || user?.email}님의 요청을 관리자가 확인하면 이용하실 수 있어요.
         </p>
+        <div className="mt-4 flex justify-center"><AccountSwitcher user={user} /></div>
         <Link to="/help" className="mt-4 inline-block text-sm text-indigo-600 underline underline-offset-2 hover:text-indigo-800">📖 기다리는 동안 사용법 보기</Link>
       </div>
     </div>

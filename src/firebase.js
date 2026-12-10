@@ -53,6 +53,9 @@ if (USE_EMULATORS) {
 }
 export const storage = getStorage(app)
 export const googleProvider = new GoogleAuthProvider()
+// 브라우저에 구글 계정이 여러 개(개인·학교) 로그인돼 있으면, 이 설정이 없을 때 직전에 쓴 계정으로
+// 말없이 들어가 버려 같은 학생의 제출물이 두 계정에 따로 생겼다 — 매번 계정 선택 화면을 띄운다.
+googleProvider.setCustomParameters({ prompt: 'select_account' })
 // databaseURL이 아직 설정되지 않은 환경(RTDB 미생성)에서는 getDatabase()가 즉시 던지므로,
 // presence 기능이 없어도 앱 전체가 죽지 않도록 감싼다.
 export const rtdb = firebaseConfig.databaseURL ? getDatabase(app) : null

@@ -35,6 +35,7 @@ import { sectionHasAnswer } from '../../utils/sketch.js'
 import { isAutoSection } from '../../utils/sectionTypes.js'
 import { isGradingEnabled } from '../../utils/grading.js'
 import { LogoMark } from '../../components/brand/Logo.jsx'
+import AccountSwitcher, { useSwitchAccount } from '../../components/AccountSwitcher.jsx'
 
 // 피드백이 없을 때도 같은 배열을 넘겨 AnnotatedAnswer가 매 렌더마다 형광펜을 다시 씌우지 않게 한다.
 const EMPTY_NOTES = []
@@ -370,6 +371,10 @@ export default function EssayWritePage() {
   // 화면이 먹통이 됐을 때 전체화면(키보드 없음)에서도 누를 수 있는 새로고침 — 답안·로그를 먼저
   // 저장하고 다시 불러온다(현장 신고: 일부 기기에서 입력이 멈추고 새로고침하면 풀리는데 새로고침할 방법이 없었다).
   const [reloading, setReloading] = useState(false)
+  // 계정 바꾸기 전에 쓰던 답안·작성 기록을 먼저 저장한다(헤더 계정 칩, 학번·이름 입력 화면 공용)
+  const flushBeforeSwitch = () => Promise.all([flushNow(), flushLogs()])
+  const { switchAccount: switchToSchoolAccount, switching: switchingAccount } = useSwitchAccount(flushBeforeSwitch)
+
   async function handleSafeReload() {
     if (reloading) return
     setReloading(true)
@@ -535,6 +540,20 @@ export default function EssayWritePage() {
           >
             {savingIdentity ? '저장 중...' : '확인'}
           </button>
+          <div className="mt-5 border-t border-gray-100 pt-4 text-center">
+            <p className="text-xs text-gray-500">
+              지금 계정: <span className="break-all font-medium text-gray-700">{user?.email}</span>
+            </p>
+            <p className="mt-1 text-xs text-gray-400">학교 계정(@{assignment.teacherDomain})이 있으면 그 계정으로 작성해 주세요.</p>
+            <button
+              type="button"
+              onClick={switchToSchoolAccount}
+              disabled={switchingAccount}
+              className="mt-2 min-h-[40px] w-full rounded-xl border border-indigo-200 bg-white text-sm font-semibold text-indigo-700 transition-colors hover:bg-indigo-50 disabled:opacity-50"
+            >
+              {switchingAccount ? '로그아웃하는 중…' : '🔄 학교 계정으로 다시 로그인'}
+            </button>
+          </div>
         </form>
       </div>
     )
@@ -599,9 +618,17 @@ export default function EssayWritePage() {
         <LogoMark size={30} className="hidden shrink-0 sm:block" />
         <div className="min-w-0">
           <h1 className="truncate text-base font-extrabold tracking-tight text-gray-900">{assignment.title || '서술형 평가'}</h1>
-          <p className="text-xs text-gray-500">
-            {userInfo?.name || user?.displayName} {userInfo?.class && `· ${userInfo.class}반`}
-          </p>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-gray-500">
+            <span className="shrink-0">{userInfo?.name || user?.displayName} {userInfo?.class && `· ${userInfo.class}반`}</span>
+            <AccountSwitcher
+              user={user}
+              teacherDomain={isStaffAccount ? undefined : assignment.teacherDomain}
+              beforeSwitch={flushBeforeSwitch}
+              warning={submission && !isStaffAccount
+                ? '지금까지 쓴 내용은 이 계정에 저장돼 있어요. 다른 계정으로 바꾸면 그 계정에서는 처음부터 따로 작성하게 되니, 처음 작성하던 계정으로 계속 써 주세요.'
+                : undefined}
+            />
+          </div>
         </div>
         <div className="ml-auto flex items-center gap-3">
           {waiting && (

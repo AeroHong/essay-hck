@@ -76,6 +76,12 @@ export default function LoginPage() {
             <h2 className="text-2xl font-extrabold tracking-tight text-brand-dark">시작하기</h2>
             <p className="mt-1 text-slate-500">Google 계정 하나로 선생님도 학생도 들어와요.</p>
 
+            {location.state?.switching && !error && (
+              <div className="mt-5 rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-center text-sm text-indigo-800">
+                이전 계정에서 로그아웃했어요. 아래 버튼을 눌러 <b>사용할 계정</b>을 골라 주세요.
+              </div>
+            )}
+
             {error && (
               <div className="mt-5 rounded-xl border border-red-200 bg-red-50 p-3 text-center text-sm text-red-700">
                 {error}

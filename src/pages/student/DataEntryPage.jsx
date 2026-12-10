@@ -8,6 +8,7 @@ import {
 } from '../../utils/dataCollection.js'
 import { useMyDataPlacement } from '../../hooks/useMyDataPlacement.js'
 import DataTablePanel from '../../components/data/DataTablePanel.jsx'
+import AccountSwitcher from '../../components/AccountSwitcher.jsx'
 
 /**
  * 학생: 공동 데이터 입력 — /data/:assignmentId. 모둠 명단(학번)으로 자기 반·모둠을 찾고,
@@ -107,11 +108,13 @@ export default function DataEntryPage() {
 }
 
 function Shell({ title, onBack, children }) {
+  const { user } = useAuth()
   return (
     <div className="min-h-screen bg-canvas">
       <header className="sticky top-0 z-20 flex items-center gap-2 border-b border-gray-200 bg-white/95 px-3 py-2 backdrop-blur">
         <button onClick={onBack} className="min-h-[44px] rounded-lg px-3 text-sm font-medium text-gray-600 hover:bg-gray-100">← 보고서로</button>
-        <h1 className="truncate text-base font-bold text-gray-900">📊 {title || '공동 데이터'}</h1>
+        <h1 className="min-w-0 flex-1 truncate text-base font-bold text-gray-900">📊 {title || '공동 데이터'}</h1>
+        <div className="hidden max-w-[45%] sm:block"><AccountSwitcher user={user} align="right" /></div>
       </header>
       <main className="mx-auto max-w-5xl p-3 sm:p-4">{children}</main>
     </div>
