@@ -10,6 +10,7 @@ import { isAutoSection } from '../../utils/sectionTypes.js'
 import { finalTotal, isGradingEnabled, showsGradeReasons, usesSectionsType } from '../../utils/grading.js'
 import { rtdb } from '../../firebase.js'
 import { saveAbsentScores, subscribeAbsentScores } from '../../services/rubrics.js'
+import { absentRecipient } from '../../utils/resultMail.js'
 import BaseScoreBar from '../../components/grading/BaseScoreBar.jsx'
 import ResultMailDialog from '../../components/grading/ResultMailDialog.jsx'
 import AiFlagBadge from '../../components/AiFlagBadge.jsx'
@@ -114,7 +115,7 @@ export default function AssignmentDashboard() {
   const [selectedAbsent, setSelectedAbsent] = useState([]) // 추가 응시를 열어줄 미참여 학생 이메일
   const [selectedPrint, setSelectedPrint] = useState([]) // 골라서 인쇄할 학생 uid
   const [openingMakeup, setOpeningMakeup] = useState(false)
-  const [absentScores, setAbsentScores] = useState({}) // 미참여 학생 이메일 → 점수
+  const [{ scores: absentScores, mails: absentMails }, setAbsentGrades] = useState({ scores: {}, mails: {} }) // 미참여 학생 이메일 → 점수, 메일 보낸 횟수
   const [absentScoreInput, setAbsentScoreInput] = useState('')
   const [savingAbsent, setSavingAbsent] = useState(false)
   const [linkTarget, setLinkTarget] = useState(null) // 제출물과 연결할 미참여 학생 {email, name, courseId}
@@ -147,7 +148,7 @@ export default function AssignmentDashboard() {
   }, [assignmentId, user])
 
   const gradingOn = isGradingEnabled(assignment)
-  useEffect(() => (gradingOn ? subscribeAbsentScores(assignmentId, setAbsentScores) : undefined), [gradingOn, assignmentId])
+  useEffect(() => (gradingOn ? subscribeAbsentScores(assignmentId, setAbsentGrades) : undefined), [gradingOn, assignmentId])
 
   // 실시간 접속/입력 현황(presence) — Firestore 제출물 구독과는 별개로, RTDB의
   // presence/{assignmentId} 아래 학생들 전체를 한 번에 구독한다. RTDB가 설정되지 않은
@@ -1717,7 +1718,7 @@ export default function AssignmentDashboard() {
         <ResultMailDialog
           assignment={assignment}
           template={template}
-          submissions={filteredSubmissions}
+          submissions={[...filteredSubmissions, ...filteredAbsent.map(a => absentRecipient(a.email, a.name, absentScores[a.email], absentMails[a.email]))]}
           nameOf={nameForMail}
           teacherEmail={user.email}
           onClose={() => setMailOpen(false)}

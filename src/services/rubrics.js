@@ -2,7 +2,7 @@
 //   questionRubrics/{문항 세트 id}  문항을 만들 때 적은 기본 기준·모범답안. 이 세트를 쓰는 모든 배정에 적용된다.
 //   essayRubrics/{배정 id}          채점 화면에서 이 배정만 다르게 고친 문항. 있으면 기본 기준 대신 쓴다.
 // 문항 세트 문서(reportTemplates)는 학생도 읽을 수 있어서 기준을 거기 두지 않는다(firestore.rules 참고).
-import { deleteDoc, deleteField, doc, getDoc, onSnapshot, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore'
+import { deleteDoc, deleteField, doc, getDoc, increment, onSnapshot, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore'
 import { auth, db } from '../firebase.js'
 import { isFilledRubric } from '../utils/grading.js'
 import { listAssignments } from './essay.js'
@@ -34,11 +34,20 @@ export async function saveRubric(assignment, sectionId, rubric) {
 /**
  * 들어온 적 없는(미참여) 학생의 점수 — 제출물이 없어 명단 이메일로 적는다. 배정 문서는 학생도 읽을 수 있어서
  * 교사만 읽는 essayRubrics/{배정 id}의 absentScores에 둔다.
- * @param {function(Object<string, number>): void} callback 이메일 → 점수
+ * @param {function({scores:Object<string, number>, mails:Object<string, number>}): void} callback 이메일 → 점수, 이메일 → 결과 메일을 보낸 횟수
  * @returns {function} unsubscribe
  */
 export function subscribeAbsentScores(assignmentId, callback) {
-  return onSnapshot(doc(db, 'essayRubrics', assignmentId), snap => callback(snap.data()?.absentScores || {}), err => console.error('미참여 점수 구독 실패:', err))
+  return onSnapshot(doc(db, 'essayRubrics', assignmentId), snap => callback({ scores: snap.data()?.absentScores || {}, mails: snap.data()?.absentMails || {} }), err => console.error('미참여 점수 구독 실패:', err))
+}
+
+/** 미참여 학생에게 결과 메일을 보냈다고 적는다 */
+export async function recordAbsentMail(assignment, email) {
+  await setDoc(doc(db, 'essayRubrics', assignment.id), {
+    teacherUid: assignment.createdBy,
+    absentMails: { [email]: increment(1) },
+    updatedAt: serverTimestamp()
+  }, { merge: true })
 }
 
 /** 미참여 학생 여럿에게 같은 점수를 준다. score가 null이면 지운다 */

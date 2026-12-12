@@ -1,7 +1,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { connectGmail, gmailSender, sendGmail } from '../../services/gmail.js'
 import { releaseGrades } from '../../services/gradeRelease.js'
-import { loadRubrics } from '../../services/rubrics.js'
+import { loadRubrics, recordAbsentMail } from '../../services/rubrics.js'
 import { recordResultMail } from '../../services/essay.js'
 import { showsGradeReasons } from '../../utils/grading.js'
 import { buildRawMail, buildResultMail, mailBlockReason, markCid, resultOf } from '../../utils/resultMail.js'
@@ -49,8 +49,8 @@ export default function ResultMailDialog({ assignment, template, submissions, na
 
   const withReasons = showsGradeReasons(assignment)
   const people = useMemo(() => submissions
-    .map(sub => ({ sub, name: nameOf(sub), blocked: mailBlockReason(template, sub), count: sub.resultMail?.count || 0 }))
-    .sort((a, b) => a.name.localeCompare(b.name, 'ko')), [submissions, template, nameOf])
+    .map(sub => ({ sub, name: nameOf(sub), blocked: mailBlockReason(template, sub) || (sub.absent && linkOnly ? '미참여 · 확인할 답안이 없음' : ''), count: sub.resultMail?.count || 0 }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'ko')), [submissions, template, nameOf, linkOnly])
   const ready = people.filter(p => !p.blocked)
   const blocked = people.filter(p => p.blocked)
   const [picked, setPicked] = useState(() => new Set(ready.filter(p => !p.count).map(p => p.sub.id)))
@@ -77,7 +77,7 @@ export default function ResultMailDialog({ assignment, template, submissions, na
 
   function mailFor(person) {
     const result = linkOnly ? null : resultOf(template, rubrics, person.sub, withReasons, assignment)
-    const link = `${window.location.origin}/result/${assignment.id}/${person.sub.studentUid}`
+    const link = person.sub.absent ? '' : `${window.location.origin}/result/${assignment.id}/${person.sub.studentUid}`
     return { rows: result?.rows || [], ...buildResultMail({ title: assignment.title, name: person.name, result, note, link }) }
   }
 
@@ -149,7 +149,7 @@ export default function ResultMailDialog({ assignment, template, submissions, na
       setStatus(prev => ({ ...prev, [id]: { ok: true, text: '보냄' } }))
       setPicked(prev => { const next = new Set(prev); next.delete(id); return next })
       try {
-        await recordResultMail(id)
+        await (person.sub.absent ? recordAbsentMail(assignment, person.sub.studentEmail) : recordResultMail(id))
       } catch (err) {
         console.error('발송 기록 실패:', err)
         unsaved += 1
@@ -183,7 +183,7 @@ export default function ResultMailDialog({ assignment, template, submissions, na
     setStatus({})
     try {
       // 메일의 [내 답안에서 확인하기]를 눌렀을 때 결과가 보여야 하므로 보내기 전에 공개한다
-      await releaseGrades({ assignment, template, submissions: chosen.map(p => p.sub), released: true })
+      await releaseGrades({ assignment, template, submissions: chosen.map(p => p.sub).filter(s => !s.absent), released: true })
       setMessage(await deliver())
     } catch (err) {
       console.error('점수 공개 실패:', err)
@@ -245,7 +245,7 @@ export default function ResultMailDialog({ assignment, template, submissions, na
                   <li key={p.sub.id} className={`flex items-center gap-2 px-3 py-2 text-sm ${shown === p ? 'bg-indigo-50' : ''}`}>
                     <input type="checkbox" checked={picked.has(p.sub.id)} disabled={Boolean(busy)} onChange={() => toggle(p.sub.id)} aria-label={`${p.name}에게 보내기`} />
                     <button type="button" onClick={() => setPreviewId(p.sub.id)} className="min-w-0 flex-1 text-left" title="이 학생의 메일 미리보기">
-                      <span className="block truncate font-medium text-gray-800">{p.name}</span>
+                      <span className="block truncate font-medium text-gray-800">{p.name}{p.sub.absent && <span className="ml-1.5 rounded-full bg-orange-100 px-1.5 py-0.5 text-[11px] text-orange-700">미참여</span>}</span>
                       <span className="block truncate text-xs text-gray-500">{p.sub.studentEmail}</span>
                     </button>
                     {result
@@ -254,7 +254,7 @@ export default function ResultMailDialog({ assignment, template, submissions, na
                   </li>
                 )
               })}
-              {ready.length === 0 && <li className="px-3 py-4 text-center text-sm text-gray-500">보낼 수 있는 학생이 없습니다. 모든 문항을 채점한 학생에게만 보낼 수 있습니다.</li>}
+              {ready.length === 0 && <li className="px-3 py-4 text-center text-sm text-gray-500">보낼 수 있는 학생이 없습니다. 모든 문항을 채점한 학생과 점수를 준 미참여 학생에게만 보낼 수 있습니다.</li>}
             </ul>
             {blocked.length > 0 && (
               <details className="mt-2 text-xs text-gray-600">

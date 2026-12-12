@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildRawMail, buildResultMail, isMailAddress, mailBlockReason, markCid, resultOf } from './resultMail.js'
+import { absentRecipient, buildRawMail, buildResultMail, isMailAddress, mailBlockReason, markCid, resultOf } from './resultMail.js'
 
 const template = { sections: [{ id: 's1', heading: '문항 1', maxScore: 5 }, { id: 's2', heading: '문항 2', maxScore: 3 }, { id: 's3', heading: '소감' }] }
 const rubrics = { s1: { mode: 'deductions', aiNote: '비밀 모범답안', deductions: [{ id: 'u', text: '단위 <빠짐>', points: 0.5 }, { id: 'd', text: '자릿수', points: 0.5 }] } }
@@ -41,6 +41,16 @@ describe('결과 메일', () => {
     expect(mailOf({ baseScore: 3 }).text).toContain('총점 3 / 8점 (문항 점수 합 1점, 기본점수 3점 적용)')
     expect(mailOf({ baseScore: 3 }).html).toContain('기본점수 3점 적용')
     expect(mailOf({}).text).toContain('총점 1 / 8점\n')
+  })
+
+  it('미참여 학생은 준 점수만 보내고 확인 링크는 넣지 않는다', () => {
+    const absent = absentRecipient('s9@school.kr', '최결석', 2)
+    expect(mailBlockReason(template, absent)).toBe('')
+    expect(mailBlockReason(template, absentRecipient('s9@school.kr', '최결석', 0))).toBe('')
+    expect(mailBlockReason(template, absentRecipient('s9@school.kr', '최결석', undefined))).toBe('미참여 · 점수 없음')
+    const mail = buildResultMail({ title: '평가', name: '최결석', result: resultOf(template, rubrics, absent, true, { baseScore: 3 }), note: '', link: '' })
+    expect(mail.text).toContain('총점 2 / 8점 (응시하지 않아 부여된 점수)')
+    expect(mail.html + mail.text).not.toMatch(/확인하기|로그인|href/)
   })
 
   it('링크만 보내면 점수가 들어가지 않는다', () => {

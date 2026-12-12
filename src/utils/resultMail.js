@@ -10,8 +10,20 @@ const mailSections = template => gradableSections(template).filter(s => Number(s
 // 주소는 메일 머리글에 그대로 들어가므로 줄바꿈·쉼표·꺾쇠가 섞인 값은 받지 않는다
 export const isMailAddress = value => /^[^\s@<>,;:"()[\]\\]+@[^\s@<>,;:"()[\]\\]+\.[^\s@<>,;:"()[\]\\]+$/.test(value || '')
 
+/**
+ * 미참여 학생을 메일 목록에서 제출물처럼 다루기 위한 값. 답안이 없어 결과 페이지 링크는 없고 총점만 보낸다.
+ * @param {string} email 명단 이메일
+ * @param {number|undefined} score 교사가 준 점수
+ * @param {number} [count] 보낸 횟수
+ */
+export const absentRecipient = (email, name, score, count = 0) => ({ id: `absent:${email}`, absent: true, studentEmail: email, studentName: name, score, resultMail: { count } })
+
 /** 이 학생에게 결과 메일을 보낼 수 없는 까닭. 보낼 수 있으면 빈 문자열 */
 export function mailBlockReason(template, submission) {
+  if (submission.absent) {
+    if (submission.score == null) return '미참여 · 점수 없음'
+    return isMailAddress(submission.studentEmail) ? '' : '이메일 없음'
+  }
   if (submission.status !== 'submitted') return '미제출'
   const sections = mailSections(template)
   if (!sections.length) return '배점이 있는 문항 없음'
@@ -22,6 +34,7 @@ export function mailBlockReason(template, submission) {
 
 /** 학생 한 명의 결과. withReasons면 학생 화면과 같은 채점 이유를 붙인다. 기본점수가 있으면 총점에 반영한다. */
 export function resultOf(template, rubrics, submission, withReasons, assignment) {
+  if (submission.absent) return { rows: [], total: submission.score, baseNote: '응시하지 않아 부여된 점수', totalMax: totalOfScores(mailSections(template).map(s => Number(s.maxScore))) }
   const reasons = withReasons ? gradeReasons(template, rubrics, submission) : {}
   const rows = mailSections(template).map(sec => {
     const answer = submission.sections?.[sec.id]
@@ -70,13 +83,13 @@ ${detail}</td></tr>`
 }
 
 /**
- * @param {{title:string, name:string, result:object|null, note:string, link:string}} p result가 없으면 확인 링크만 담는다
+ * @param {{title:string, name:string, result:object|null, note:string, link:string}} p result가 없으면 확인 링크만, link가 없으면(미참여) 점수만 담는다
  * @returns {{subject:string, html:string, text:string}}
  */
 export function buildResultMail({ title, name, result, note, link }) {
   const memo = (note || '').trim()
   const greeting = result ? '채점 결과를 안내합니다.' : '채점 결과가 나왔습니다. 아래에서 확인하세요.'
-  const footer = '답안을 작성한 계정으로 로그인해야 볼 수 있습니다. 궁금한 점은 담당 선생님께 문의하세요.'
+  const footer = (link ? '답안을 작성한 계정으로 로그인해야 볼 수 있습니다. ' : '') + '궁금한 점은 담당 선생님께 문의하세요.'
   const html = `<!DOCTYPE html>
 <html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
 <body style="margin:0;padding:0;background:#f1f5f9;">
@@ -88,7 +101,7 @@ export function buildResultMail({ title, name, result, note, link }) {
 ${result ? `<${TABLE} style="background:#f8fafc;border-radius:8px;margin-bottom:18px;"><tr><td style="padding:14px 18px;font-size:14px;color:#475569;">총점${result.baseNote ? `<div style="font-size:12px;color:#64748b;">${result.baseNote}</div>` : ''}</td><td align="right" style="padding:14px 18px;font-size:15px;color:#475569;"><strong style="font-size:26px;color:#dc2626;">${result.total}</strong> / ${result.totalMax}점</td></tr></table>` : ''}
 ${memo ? `<div style="background:#fffbeb;border-radius:8px;padding:12px 18px;margin-bottom:18px;font-size:14px;color:#374151;">${escapeHtml(memo).replace(/\r?\n/g, '<br>')}</div>` : ''}
 ${result ? `<${TABLE}>${result.rows.map(rowHtml).join('')}</table>` : ''}
-<p style="margin:22px 0 6px;text-align:center;"><a href="${escapeHtml(link)}" style="display:inline-block;background:#2f4a66;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:11px 22px;border-radius:8px;">내 답안에서 확인하기</a></p>
+${link ? `<p style="margin:22px 0 6px;text-align:center;"><a href="${escapeHtml(link)}" style="display:inline-block;background:#2f4a66;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:11px 22px;border-radius:8px;">내 답안에서 확인하기</a></p>` : ''}
 </td></tr>
 <tr><td style="padding:14px 28px;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;">${footer}</td></tr>
 </table></td></tr></table></body></html>`
@@ -101,8 +114,9 @@ ${result ? `<${TABLE}>${result.rows.map(rowHtml).join('')}</table>` : ''}
     title, '', `${name} 학생, ${greeting}`,
     ...(result ? ['', `총점 ${result.total} / ${result.totalMax}점${result.baseNote ? ` (${result.baseNote})` : ''}`] : []),
     ...(memo ? ['', memo] : []),
-    ...(result ? ['', ...result.rows.flatMap(rowText)] : []),
-    '', `내 답안에서 확인하기: ${link}`, '', footer
+    ...(result?.rows.length ? ['', ...result.rows.flatMap(rowText)] : []),
+    ...(link ? ['', `내 답안에서 확인하기: ${link}`] : []),
+    '', footer
   ].join('\n')
   return { subject: `[채점 결과] ${title}`, html, text }
 }
