@@ -9,6 +9,7 @@ import { releaseGrades } from '../../services/gradeRelease.js'
 import { isAutoSection } from '../../utils/sectionTypes.js'
 import { finalTotal, isGradingEnabled, showsGradeReasons, usesSectionsType } from '../../utils/grading.js'
 import { rtdb } from '../../firebase.js'
+import { saveAbsentScores, subscribeAbsentScores } from '../../services/rubrics.js'
 import BaseScoreBar from '../../components/grading/BaseScoreBar.jsx'
 import ResultMailDialog from '../../components/grading/ResultMailDialog.jsx'
 import AiFlagBadge from '../../components/AiFlagBadge.jsx'
@@ -113,6 +114,9 @@ export default function AssignmentDashboard() {
   const [selectedAbsent, setSelectedAbsent] = useState([]) // 추가 응시를 열어줄 미참여 학생 이메일
   const [selectedPrint, setSelectedPrint] = useState([]) // 골라서 인쇄할 학생 uid
   const [openingMakeup, setOpeningMakeup] = useState(false)
+  const [absentScores, setAbsentScores] = useState({}) // 미참여 학생 이메일 → 점수
+  const [absentScoreInput, setAbsentScoreInput] = useState('')
+  const [savingAbsent, setSavingAbsent] = useState(false)
   const [linkTarget, setLinkTarget] = useState(null) // 제출물과 연결할 미참여 학생 {email, name, courseId}
   const [linking, setLinking] = useState(false)
 
@@ -142,6 +146,9 @@ export default function AssignmentDashboard() {
     return () => unsub()
   }, [assignmentId, user])
 
+  const gradingOn = isGradingEnabled(assignment)
+  useEffect(() => (gradingOn ? subscribeAbsentScores(assignmentId, setAbsentScores) : undefined), [gradingOn, assignmentId])
+
   // 실시간 접속/입력 현황(presence) — Firestore 제출물 구독과는 별개로, RTDB의
   // presence/{assignmentId} 아래 학생들 전체를 한 번에 구독한다. RTDB가 설정되지 않은
   // 환경(rtdb === null)에서는 구독하지 않고, 표는 항상 "—"(판정 불가)만 보여준다.
@@ -150,7 +157,8 @@ export default function AssignmentDashboard() {
     setPresenceError('')
     const unsub = onValue(ref(rtdb, `presence/${assignmentId}`), (snap) => {
       setPresenceError('')
-      setPresenceMap(snap.val() || {})
+      const { [user.uid]: _me, ...students } = snap.val() || {} // 학생 화면을 열어 본 교사 본인은 뺀다
+      setPresenceMap(students)
     }, (err) => {
       console.error('접속 현황 구독 실패:', err)
       setPresenceError(err?.code === 'PERMISSION_DENIED' || /permission/i.test(err?.message || '') ? '권한 없음' : '연결 실패')
@@ -258,6 +266,22 @@ export default function AssignmentDashboard() {
       alert('처리 중 오류가 발생했습니다.')
     } finally {
       setReleasingAll(false)
+    }
+  }
+
+  // 고른 미참여 학생에게 점수를 준다(null이면 지운다)
+  async function handleAbsentScore(score) {
+    const emails = absentStudents.map(a => a.email).filter(email => selectedAbsent.includes(email))
+    setSavingAbsent(true)
+    try {
+      await saveAbsentScores(assignment, emails, score)
+      setSelectedAbsent([])
+      setAbsentScoreInput('')
+    } catch (err) {
+      console.error('미참여 점수 저장 실패:', err)
+      alert('미참여 학생의 점수를 저장하지 못했습니다.')
+    } finally {
+      setSavingAbsent(false)
     }
   }
 
@@ -766,6 +790,7 @@ export default function AssignmentDashboard() {
 
   // 채점을 켠 배정 전용 — 문항 배점 합계, 표에 "X / 총점"으로 보여줄 때 쓴다.
   const totalMaxScore = (template?.sections || []).reduce((sum, s) => sum + (s.maxScore || 0), 0)
+  const absentScoreValid = absentScoreInput !== '' && Number(absentScoreInput) >= 0 && Number(absentScoreInput) <= totalMaxScore
 
   function pastedInfo(sub) {
     if (!usesSections) return { pastedCharTotal: sub.pastedCharTotal || 0 }
@@ -1196,6 +1221,24 @@ export default function AssignmentDashboard() {
               {openingMakeup ? '여는 중...' : `선택한 ${selectedAbsent.length}명 추가 응시 열기`}
             </button>
             <span className="text-gray-400">고른 학생만 들어올 수 있게 마감을 해제합니다.</span>
+            {isGradable && totalMaxScore > 0 && (
+              <form
+                onSubmit={e => { e.preventDefault(); if (absentScoreValid) handleAbsentScore(Number(absentScoreInput)) }}
+                className="ml-auto flex items-center gap-2"
+              >
+                <label className="flex items-center gap-1.5 text-gray-600">
+                  미참여 점수
+                  <input type="number" min="0" max={totalMaxScore} step="any" value={absentScoreInput} onChange={e => setAbsentScoreInput(e.target.value)} className="w-16 rounded-lg border border-gray-200 bg-white px-2 py-1 text-right focus:outline-none focus:ring-2 focus:ring-indigo-300" />
+                  / {totalMaxScore}점
+                </label>
+                <button type="submit" disabled={!selectedAbsent.length || !absentScoreValid || savingAbsent} className="rounded-lg bg-indigo-600 px-3 py-1.5 font-bold text-white hover:bg-indigo-700 disabled:opacity-40">
+                  {savingAbsent ? '저장 중…' : `선택한 ${selectedAbsent.length}명에게 주기`}
+                </button>
+                {selectedAbsent.some(email => absentScores[email] != null) && (
+                  <button type="button" disabled={savingAbsent} onClick={() => handleAbsentScore(null)} className="font-medium text-red-600 hover:underline disabled:opacity-40">점수 지우기</button>
+                )}
+              </form>
+            )}
           </div>
         )}
 
@@ -1535,6 +1578,16 @@ export default function AssignmentDashboard() {
                         <span className="ml-1 text-xs rounded-full px-2 py-0.5 font-medium bg-white border border-orange-300 text-orange-700">추가 응시 대상</span>
                       )}
                     </td>
+                    {isGradable && (
+                      <>
+                        <td colSpan={2 + (showLeaveColumn ? 1 : 0) + (hasExperiment ? 1 : 0)} />
+                        <td className="px-4 py-3 text-xs">
+                          {absentScores[a.email] != null
+                            ? <span className="font-medium text-gray-700">{absentScores[a.email]}{totalMaxScore > 0 ? ` / ${totalMaxScore}` : ''}</span>
+                            : <span className="text-gray-300">점수 없음</span>}
+                        </td>
+                      </>
+                    )}
                     <td colSpan={99} className="px-4 py-3 text-xs">
                       <button
                         onClick={(e) => { e.stopPropagation(); setLinkTarget(a) }}

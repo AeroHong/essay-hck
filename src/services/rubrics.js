@@ -31,6 +31,25 @@ export async function saveRubric(assignment, sectionId, rubric) {
   }, { merge: true })
 }
 
+/**
+ * 들어온 적 없는(미참여) 학생의 점수 — 제출물이 없어 명단 이메일로 적는다. 배정 문서는 학생도 읽을 수 있어서
+ * 교사만 읽는 essayRubrics/{배정 id}의 absentScores에 둔다.
+ * @param {function(Object<string, number>): void} callback 이메일 → 점수
+ * @returns {function} unsubscribe
+ */
+export function subscribeAbsentScores(assignmentId, callback) {
+  return onSnapshot(doc(db, 'essayRubrics', assignmentId), snap => callback(snap.data()?.absentScores || {}), err => console.error('미참여 점수 구독 실패:', err))
+}
+
+/** 미참여 학생 여럿에게 같은 점수를 준다. score가 null이면 지운다 */
+export async function saveAbsentScores(assignment, emails, score) {
+  await setDoc(doc(db, 'essayRubrics', assignment.id), {
+    teacherUid: assignment.createdBy,
+    absentScores: Object.fromEntries(emails.map(email => [email, score ?? deleteField()])),
+    updatedAt: serverTimestamp()
+  }, { merge: true })
+}
+
 /** 이 배정에서 고친 기준을 버리고 문항 세트의 기본 기준으로 돌아간다 */
 export async function resetRubric(assignmentId, sectionId) {
   await updateDoc(doc(db, 'essayRubrics', assignmentId), {

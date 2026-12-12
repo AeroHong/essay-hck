@@ -337,7 +337,7 @@ export async function countSubmissionsForAssignment(assignmentId, teacherUid) {
   const clauses = [where('assignmentId', '==', assignmentId)]
   if (teacherUid) clauses.push(where('teacherUid', '==', teacherUid))
   const snap = await getDocs(query(collection(db, 'essaySubmissions'), ...clauses))
-  return snap.size
+  return snap.docs.filter(d => !isOwnPreview(d.data())).length
 }
 
 // ─── 제출물(essaySubmissions) ───────────────────────────────────
@@ -600,6 +600,9 @@ export async function recordResultMail(subId) {
  *   (규칙이 문서 하나하나가 아니라 쿼리 자체의 where절을 보고 통과 여부를 정하기 때문).
  * @returns {function} unsubscribe
  */
+// 배정을 만든 교사가 학생 화면을 열어 보면 생기는 제출물 — 학생이 아니므로 어느 목록에도 넣지 않는다
+const isOwnPreview = s => Boolean(s.teacherUid) && s.studentUid === s.teacherUid
+
 export function subscribeSubmissions(assignmentId, callback, teacherUid) {
   const clauses = [where('assignmentId', '==', assignmentId)]
   if (teacherUid) clauses.push(where('teacherUid', '==', teacherUid))
@@ -607,6 +610,7 @@ export function subscribeSubmissions(assignmentId, callback, teacherUid) {
   return onSnapshot(q, (snap) => {
     const items = snap.docs
       .map(d => ({ id: d.id, ...d.data() }))
+      .filter(s => !isOwnPreview(s))
       .sort((a, b) => (a.studentName || '').localeCompare(b.studentName || '', 'ko'))
     // 명단에서 제외한 학생은 대시보드·채점·인쇄·메일 어디에도 나오지 않게 여기서 거른다
     callback(items.filter(s => !s.excluded), items.filter(s => s.excluded))
