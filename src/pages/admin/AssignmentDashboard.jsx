@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ref, onValue } from 'firebase/database'
 import { useAuth } from '../../App.jsx'
-import { getAssignment, getPassage, subscribeSubmissions, reopenSubmission, restartSubmissionTimer, updateAssignment, getAssignmentClassrooms, startExam, pauseExam, resumeExam, openMakeupExam, clearMakeupExam, linkSubmissionToRoster, forceSubmitSubmission, saveTeacherMemo, subscribeTeacherMemos } from '../../services/essay.js'
+import { getAssignment, getPassage, subscribeSubmissions, reopenSubmission, restartSubmissionTimer, updateAssignment, getAssignmentClassrooms, startExam, pauseExam, resumeExam, openMakeupExam, clearMakeupExam, linkSubmissionToRoster, forceSubmitSubmission, setSubmissionExcluded, saveTeacherMemo, subscribeTeacherMemos } from '../../services/essay.js'
 import { releaseFeedbackForAssignment } from '../../services/feedback.js'
 import { getTemplate } from '../../services/reportTemplates.js'
 import { releaseGrades } from '../../services/gradeRelease.js'
@@ -73,6 +73,7 @@ export default function AssignmentDashboard() {
   const [passage, setPassage] = useState(null)
   const [template, setTemplate] = useState(null)
   const [submissions, setSubmissions] = useState([])
+  const [excludedSubs, setExcludedSubs] = useState([]) // 잘못 들어와 명단에서 제외한 학생
   const [presenceMap, setPresenceMap] = useState({})
   // presence 구독 실패(규칙 거부 등) — 예전엔 조용히 0명으로 보여 '대기실에 아무도 없다'로 오해했다
   const [presenceError, setPresenceError] = useState('')
@@ -135,7 +136,7 @@ export default function AssignmentDashboard() {
       setClassroomCounts(initialCounts)
       if (a?.passageId) setPassage(await getPassage(a.passageId))
       if ((a?.responseType === 'structured' || a?.responseType === 'essay_calculator') && a.templateId) setTemplate(await getTemplate(a.templateId))
-      unsub = subscribeSubmissions(assignmentId, data => { setSubmissions(data); setLoading(false) }, user.uid)
+      unsub = subscribeSubmissions(assignmentId, (data, excluded) => { setSubmissions(data); setExcludedSubs(excluded); setLoading(false) }, user.uid)
     })
     return () => unsub()
   }, [assignmentId, user])
@@ -636,6 +637,27 @@ export default function AssignmentDashboard() {
       alert('연결 중 오류가 발생했습니다.')
     } finally {
       setLinking(false)
+    }
+  }
+
+  async function handleExclude(sub) {
+    const name = sub.studentName || sub.studentEmail || '이 학생'
+    const answered = sub.status === 'submitted' ? '제출한' : '쓰던'
+    if (!window.confirm(`${name} 학생을 이 배정에서 제외할까요?\n\n목록·채점·인쇄·결과 메일에서 빠지고, 학생은 더 쓸 수 없게 됩니다.\n${answered} 답안은 지워지지 않으며, 표 아래 "제외한 학생"에서 되돌릴 수 있습니다.`)) return
+    try {
+      await setSubmissionExcluded(sub.id, true)
+      setSelectedPrint(prev => prev.filter(uid => uid !== sub.studentUid))
+    } catch (err) {
+      console.error('명단 제외 실패:', err)
+      alert('제외하지 못했습니다.')
+    }
+  }
+  async function handleRestore(sub) {
+    try {
+      await setSubmissionExcluded(sub.id, false)
+    } catch (err) {
+      console.error('제외 되돌리기 실패:', err)
+      alert('되돌리지 못했습니다.')
     }
   }
 
@@ -1441,6 +1463,16 @@ export default function AssignmentDashboard() {
                               시간 재시작
                             </button>
                           )}
+                          {/* 명단과 대조할 수 있을 때만 — 명단에 있는 학생을 빼면 '미참여'로 잘못 보인다 */}
+                          {!rosterEntry && (roster || classrooms.length === 0) && (
+                            <button
+                              onClick={(e) => { e.stopPropagation(); handleExclude(sub) }}
+                              className="text-xs text-gray-400 hover:text-red-600"
+                              title="잘못 들어온 학생을 이 배정에서 뺍니다(되돌릴 수 있음)"
+                            >
+                              제외
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1487,6 +1519,24 @@ export default function AssignmentDashboard() {
               </tbody>
             </table>
           </div>
+        )}
+        {excludedSubs.length > 0 && (
+          <details className="mt-4 rounded-2xl border border-gray-200 bg-white px-4 py-3 text-sm">
+            <summary className="cursor-pointer text-gray-600">제외한 학생 {excludedSubs.length}명</summary>
+            <ul className="mt-2 divide-y divide-gray-100">
+              {excludedSubs.map(sub => (
+                <li key={sub.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+                  <span className="font-medium text-gray-700">{sub.studentName || '(이름 없음)'}</span>
+                  <span className="break-all text-xs text-gray-500">{sub.studentEmail}</span>
+                  <span className="text-xs text-gray-500">{sub.status === 'submitted' ? '제출함' : '작성 중'} · {sub.charCount || 0}자</span>
+                  <span className="ml-auto flex gap-3 text-xs font-medium text-indigo-600">
+                    <button onClick={() => navigate(`/admin/assignments/${assignmentId}/student/${sub.studentUid}`)} className="hover:text-indigo-800">답안 보기</button>
+                    <button onClick={() => handleRestore(sub)} className="hover:text-indigo-800">되돌리기</button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </details>
         )}
       </main>
 

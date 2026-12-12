@@ -608,11 +608,20 @@ export function subscribeSubmissions(assignmentId, callback, teacherUid) {
     const items = snap.docs
       .map(d => ({ id: d.id, ...d.data() }))
       .sort((a, b) => (a.studentName || '').localeCompare(b.studentName || '', 'ko'))
-    callback(items)
+    // 명단에서 제외한 학생은 대시보드·채점·인쇄·메일 어디에도 나오지 않게 여기서 거른다
+    callback(items.filter(s => !s.excluded), items.filter(s => s.excluded))
   }, (err) => {
     console.error('제출물 구독 실패:', err)
-    callback([])
+    callback([], [])
   })
+}
+
+/**
+ * 잘못 들어온 학생을 이 배정에서 빼거나 되돌린다. 다른 반 평가에 답을 쓴 경우일 수 있어 답안은 지우지 않는다.
+ * 되돌릴 때 필드를 지우지 않고 false로 두는 것은, 학생 화면이 바뀐 값을 합쳐서 반영하기 때문이다.
+ */
+export async function setSubmissionExcluded(subId, excluded) {
+  await updateDoc(doc(db, 'essaySubmissions', subId), { excluded, updatedAt: serverTimestamp() })
 }
 
 /**

@@ -315,7 +315,8 @@ export default function EssayWritePage() {
     if (timeUp && (deadlineMs == null || deadlineMs > Date.now() + serverOffsetMs)) setTimeUp(false)
   }, [deadlineMs, timeUp, serverOffsetMs])
 
-  const locked = submission?.status === 'submitted' || assignment?.status === 'closed' || timeUp
+  const excluded = Boolean(submission?.excluded) // 교사가 잘못 들어온 학생으로 보고 명단에서 뺐다
+  const locked = submission?.status === 'submitted' || assignment?.status === 'closed' || timeUp || excluded
   // 교사가 강제 제출하는 등 잠긴 뒤엔 남은 자동저장을 버린다 — 규칙에 막혀 실패하면
   // useAutosave가 계속 재시도하고, 페이지를 떠날 때마다 "저장 중" 확인창이 뜨게 된다.
   // (잠기기 직전까지 쓴 내용은 제출(submitNow)이 직접 함께 저장한다.)
@@ -637,7 +638,7 @@ export default function EssayWritePage() {
           {paused && !waiting && (
             <span className="text-xs bg-slate-200 text-slate-700 rounded-full px-3 py-1 font-medium">⏸ 일시정지</span>
           )}
-          {deadlineMs != null && submission?.status !== 'submitted' && assignment.status !== 'closed' && (
+          {deadlineMs != null && !excluded && submission?.status !== 'submitted' && assignment.status !== 'closed' && (
             <ExamTimer deadlineMs={deadlineMs} serverOffsetMs={serverOffsetMs} onExpire={handleTimeExpired} pausedAtMs={pausedAtMs} />
           )}
           {!locked && !showWaitingRoom && <SaveStateLabel state={saveState} />}
@@ -669,6 +670,12 @@ export default function EssayWritePage() {
           )}
         </div>
       </header>
+
+      {excluded && (
+        <div role="alert" className="border-b border-amber-200 bg-amber-50 px-4 py-3 text-center text-sm text-amber-900">
+          <b>선생님이 이 평가의 명단에서 제외했습니다.</b> 우리 반 평가 링크로 들어왔는지 확인하세요. 쓴 내용은 지워지지 않았고, 필요하면 복사할 수 있습니다.
+        </div>
+      )}
 
       {/* 안내 배너 */}
       <div className="bg-indigo-50 border-b border-indigo-100 px-4 py-2 text-center">
