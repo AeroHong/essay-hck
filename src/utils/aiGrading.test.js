@@ -55,6 +55,13 @@ describe('보낼 글', () => {
     expect(second).not.toContain('첫 답')
   })
 
+  it('공통 안내가 있으면 답안보다 앞에 한 번만 넣는다', () => {
+    const text = buildPrompt([{ ...base, label: '1', rubric: num }, { ...base, label: '2', rubric: num }], '단위를 틀리면 감점\n[그림: 공통그림-1]')
+    expect(text.split('[평가 공통 안내]\n단위를 틀리면 감점')).toHaveLength(2)
+    expect(text.indexOf('[평가 공통 안내]')).toBeLessThan(text.indexOf('━━ 1 ('))
+    expect(buildPrompt([{ ...base, label: '1', rubric: num }])).not.toContain('공통 안내')
+  })
+
   it('기준별 체크인데 기준이 비어 있으면 점수를 묻는다', () => {
     expect(buildPrompt([{ ...base, label: '1', rubric: normalizeRubric({ mode: 'criteria' }) }])).toContain('점수(숫자만)')
   })

@@ -1,5 +1,6 @@
 import React, { useRef } from 'react'
 import RedMark from '../../components/grading/RedMark.jsx'
+import GradeReasons from '../../components/grading/GradeReasons.jsx'
 import EssayEditor from '../../components/EssayEditor.jsx'
 import { htmlToPlainText } from '../../utils/richText.js'
 import { linkifyText } from '../../utils/linkifyText.js'
@@ -139,6 +140,7 @@ export default function StructuredReportEditor({ template, sections, onChange, d
                     )}
                   </label>
                 )}
+                <GradeReasons value={scores?.[sec.id]?.reason} />
                 {sec.guidance && (
                   <p className="text-xs text-gray-400 mb-2 whitespace-pre-wrap">{sec.guidance}</p>
                 )}

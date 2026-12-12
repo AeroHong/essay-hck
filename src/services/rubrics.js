@@ -43,6 +43,16 @@ export async function getTemplateRubrics(templateId) {
   return snap.data()?.sections || {}
 }
 
+/** 배정에 실제로 쓰이는 기준 — 문항 세트의 기본 기준에 이 배정에서 고친 것을 덮어쓴 것 */
+export async function loadRubrics(assignment) {
+  const base = assignment.templateId
+    // 다른 교사가 만든 문항 세트면 기본 기준을 읽을 수 없다 — 이 배정의 기준만 쓴다
+    ? await getTemplateRubrics(assignment.templateId).catch(err => { if (err.code === 'permission-denied') return {}; throw err })
+    : {}
+  const own = await getDoc(doc(db, 'essayRubrics', assignment.id))
+  return { ...base, ...(own.data()?.sections || {}) }
+}
+
 /** 문항 세트의 기본 기준 전체를 바꿔 쓴다(지운 문항의 기준은 함께 사라진다) */
 export async function saveTemplateRubrics(templateId, sections) {
   await setDoc(doc(db, 'questionRubrics', templateId), {

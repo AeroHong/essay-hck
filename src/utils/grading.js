@@ -161,3 +161,41 @@ export function isBlankAnswer(section, answer) {
   const html = (answer?.text || '').replace(/[\u200b\ufeff]/g, '')
   return !sectionHasAnswer(answer, isEmptyHtml(html) ? '' : html)
 }
+
+// ── 학생에게 보여 줄 채점 이유 ─────────────────────────────────────────────
+/** 점수를 공개할 때 채점 이유도 보여 줄지. 따로 끄지 않았으면 보여 준다. */
+export const showsGradeReasons = assignment => assignment?.showGradeReasons !== false
+
+/**
+ * 문항 하나의 채점 이유. 고른 항목이 점수와 맞을 때만 만들고, 말할 이유가 없으면 null.
+ * 제출물에 저장하므로 undefined를 넣지 않는다.
+ * @returns {{mode:string, items:Array<{text:string, points:number, on:boolean}>, extra:number}|null}
+ */
+export function gradeReason(rubric, max, grade) {
+  if (grade?.score == null || !hasRubricItems(rubric.mode)) return null
+  const item = (it, on) => ({ text: it.text, points: it.points, on })
+  const checks = validChecks(rubric, max, grade)
+  if (rubric.mode === 'deductions') {
+    const items = rubric.deductions.filter(it => checks.includes(it.id)).map(it => item(it, true))
+    const extra = extraDeduction(rubric, max, grade)
+    return items.length || extra ? { mode: rubric.mode, items, extra } : null
+  }
+  if (rubric.mode === 'criteria') {
+    if (!rubric.criteria.length || (!checks.length && grade.score !== 0)) return null
+    return { mode: rubric.mode, items: rubric.criteria.map(it => item(it, checks.includes(it.id))), extra: 0 }
+  }
+  const level = rubric.levels.find(it => clampScore(it.points, max) === grade.score)
+  return level ? { mode: rubric.mode, items: [item(level, true)], extra: 0 } : null
+}
+
+/** 제출물 하나의 문항별 채점 이유. 답을 쓰지 않은 문항은 뺀다. */
+export function gradeReasons(template, rubrics, submission) {
+  const out = {}
+  for (const sec of gradableSections(template)) {
+    const answer = submission.sections?.[sec.id]
+    if (isBlankAnswer(sec, answer)) continue
+    const reason = gradeReason(normalizeRubric(rubrics[sec.id]), Number(sec.maxScore) || 0, { score: answer?.score ?? null, checks: answer?.scoreChecks || [] })
+    if (reason) out[sec.id] = reason
+  }
+  return out
+}

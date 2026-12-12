@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { extraDeduction, finishRubrics, isBlankAnswer, isGradingEnabled, gradableSections, nextGrade, normalizeRubric, totalOfScores, validChecks } from './grading.js'
+import { extraDeduction, finishRubrics, gradeReason, gradeReasons, isBlankAnswer, isGradingEnabled, gradableSections, nextGrade, normalizeRubric, totalOfScores, validChecks } from './grading.js'
 
 describe('채점 사용 여부', () => {
   it('gradingEnabled가 있으면 그 값, 없으면 예전 규칙(서술형 평가-문항만)', () => {
@@ -132,5 +132,32 @@ describe('감점 방식', () => {
     expect(nextGrade(normalizeRubric(), 5, { score: 3, checks: [] }, 'minus')).toEqual({ score: 2.5, checks: [] })
     expect(nextGrade(normalizeRubric(), 5, { score: 5, checks: [] }, 'plus')).toBeNull()
     expect(nextGrade(normalizeRubric({ mode: 'ox' }), 5, { score: 5, checks: [] }, 'minus')).toBeNull()
+  })
+})
+
+describe('학생에게 보여 줄 채점 이유', () => {
+  const ded = { mode: 'deductions', aiNote: '비밀 모범답안', deductions: [{ id: 'u', text: '단위', points: 0.5 }, { id: 'd', text: '자릿수', points: 0.5 }] }
+  const cri = normalizeRubric({ mode: 'criteria', criteria: [{ id: 'a', text: '식', points: 1 }, { id: 'b', text: '값', points: 2 }] })
+
+  it('감점은 고른 것만, 목록에 없는 감점은 따로 보여 준다', () => {
+    const r = normalizeRubric(ded)
+    expect(gradeReason(r, 5, { score: 4, checks: ['u'] })).toEqual({ mode: 'deductions', items: [{ text: '단위', points: 0.5, on: true }], extra: 0.5 })
+    expect(gradeReason(r, 5, { score: 5, checks: [] })).toBeNull()
+    expect(gradeReason(r, 5, { score: 0, checks: [] })).toBeNull()
+    expect(gradeReason(r, 5, { score: null, checks: [] })).toBeNull()
+  })
+
+  it('기준은 충족 여부를 모두, 점수와 맞지 않으면 보여 주지 않는다', () => {
+    expect(gradeReason(cri, 3, { score: 1, checks: ['a'] }).items.map(i => i.on)).toEqual([true, false])
+    expect(gradeReason(cri, 3, { score: 0, checks: [] }).items.map(i => i.on)).toEqual([false, false])
+    expect(gradeReason(cri, 3, { score: 2.5, checks: ['a'] })).toBeNull()
+    expect(gradeReason(normalizeRubric(), 3, { score: 2, checks: [] })).toBeNull()
+  })
+
+  it('답이 없는 문항은 빼고, 모범답안과 고르지 않은 감점은 새지 않는다', () => {
+    const template = { sections: [{ id: 's1', maxScore: 5 }, { id: 's2', maxScore: 3 }] }
+    const out = gradeReasons(template, { s1: ded, s2: cri }, { sections: { s1: { text: '답', score: 4.5, scoreChecks: ['u'] }, s2: { text: '', score: 0, scoreChecks: [] } } })
+    expect(Object.keys(out)).toEqual(['s1'])
+    expect(JSON.stringify(out)).not.toMatch(/비밀|자릿수/)
   })
 })

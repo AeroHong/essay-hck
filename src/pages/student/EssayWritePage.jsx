@@ -564,10 +564,10 @@ export default function EssayWritePage() {
 
   // 채점 결과는 채점을 켠 배정(utils/grading.js)이고 교사가 공개(scoreReleased)했을 때만 보여준다 — 저장은
   // 미리 해둬도 "공개" 전까지는 학생 화면에 나타나지 않는다(services/essay.js의 saveGrading/
-  // setScoreReleased가 서로 다른 동작인 이유).
+  // services/gradeRelease.js가 서로 다른 동작인 이유).
   const showScores = isGradingEnabled(assignment) && submission?.scoreReleased
   const sectionScores = showScores
-    ? Object.fromEntries((template?.sections || []).map(sec => [sec.id, { score: submission.sections?.[sec.id]?.score ?? null, maxScore: sec.maxScore ?? null }]))
+    ? Object.fromEntries((template?.sections || []).map(sec => [sec.id, { score: submission.sections?.[sec.id]?.score ?? null, maxScore: sec.maxScore ?? null, reason: submission.gradeReasons?.[sec.id] }]))
     : null
   const showFeedbackView = feedbackNotes.length > 0 && (feedbackView ?? (locked ? 'feedback' : 'editor')) === 'feedback'
   const totalMaxScore = (template?.sections || []).reduce((sum, s) => sum + (s.maxScore || 0), 0)

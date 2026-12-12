@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { getAssignment, getSubmission, getReplayLogs, saveGrading, setScoreReleased, getFocusEvents } from '../../services/essay.js'
+import { getAssignment, getSubmission, getReplayLogs, saveGrading, getFocusEvents } from '../../services/essay.js'
+import { releaseGrades } from '../../services/gradeRelease.js'
 import { LEAVE_TYPE_LABELS, DISPLAY_MODE_LABELS, formatDuration } from '../../utils/focusGuard.js'
 import { getTemplate } from '../../services/reportTemplates.js'
 import ReplayPlayer from '../../components/ReplayPlayer.jsx'
@@ -26,9 +27,9 @@ const ALL_SECTIONS = '__all__'
 
 /** 채점 패널(채점을 켠 배정) — 문항별 점수 입력 + 총점 + 공개 토글. 자동 섹션(공동 데이터·실험 결과)은
  * 배점을 정했을 때만 점수 칸이 나온다(utils/grading.js gradableSections).
- * 점수 저장과 공개는 서로 다른 동작이라(services/essay.js의 saveGrading/setScoreReleased)
+ * 점수 저장과 공개는 서로 다른 동작이라(services/essay.js의 saveGrading, services/gradeRelease.js)
  * 버튼도 분리했다 — 교사가 채점을 다 마치기 전까지는 학생에게 안 보이게 둘 수 있다. */
-function GradingPanel({ template, submission, onSaved }) {
+function GradingPanel({ assignment, template, submission, onSaved }) {
   const [scores, setScores] = useState({})
   const [saving, setSaving] = useState(false)
   const [releasing, setReleasing] = useState(false)
@@ -54,6 +55,13 @@ function GradingPanel({ template, submission, onSaved }) {
       const numeric = Object.fromEntries(Object.entries(scores).map(([id, v]) => [id, v === '' ? null : Number(v)]))
       await saveGrading(submission.id, numeric)
       onSaved(numeric, totalEntered)
+      // 이미 이유까지 공개한 학생이면 고친 점수에 맞게 채점 이유도 다시 적는다
+      if (submission.scoreReleased && submission.gradeReasons) {
+        const sections = { ...submission.sections }
+        for (const [id, score] of Object.entries(numeric)) sections[id] = { ...sections[id], score }
+        const [reasons] = await releaseGrades({ assignment, template, submissions: [{ ...submission, sections }], released: true })
+        onSaved(null, null, true, reasons)
+      }
     } catch (err) {
       console.error('채점 저장 실패:', err)
       alert('채점 저장 중 오류가 발생했습니다.')
@@ -66,8 +74,8 @@ function GradingPanel({ template, submission, onSaved }) {
     setReleasing(true)
     try {
       const next = !submission.scoreReleased
-      await setScoreReleased(submission.id, next)
-      onSaved(null, null, next)
+      const [reasons] = await releaseGrades({ assignment, template, submissions: [submission], released: next })
+      onSaved(null, null, next, reasons)
     } catch (err) {
       console.error('공개 상태 변경 실패:', err)
       alert('공개 상태를 바꾸는 중 오류가 발생했습니다.')
@@ -338,10 +346,10 @@ export default function ReplayView() {
   const [compareMode, setCompareMode] = useState(false)
   const showCompare = compareMode && revised && !feedbackMode
 
-  function handleGradingSaved(sectionScoreUpdates, totalScore, releasedOverride) {
+  function handleGradingSaved(sectionScoreUpdates, totalScore, releasedOverride, gradeReasons) {
     setSubmission(s => {
       if (!s) return s
-      if (typeof releasedOverride === 'boolean') return { ...s, scoreReleased: releasedOverride }
+      if (typeof releasedOverride === 'boolean') return { ...s, scoreReleased: releasedOverride, gradeReasons }
       const nextSections = { ...(s.sections || {}) }
       for (const [id, score] of Object.entries(sectionScoreUpdates || {})) {
         nextSections[id] = { ...(nextSections[id] || {}), score }
@@ -519,7 +527,7 @@ export default function ReplayView() {
                   />
                 )}
               </div>
-              {isGradable && <GradingPanel template={template} submission={submission} onSaved={handleGradingSaved} />}
+              {isGradable && <GradingPanel assignment={assignment} template={template} submission={submission} onSaved={handleGradingSaved} />}
               <FocusEventsPanel submission={submission} events={focusEvents} />
             </section>
 

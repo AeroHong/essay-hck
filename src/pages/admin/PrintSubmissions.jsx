@@ -6,6 +6,7 @@ import { getTemplate, TEMPLATE_KIND_QUESTION_SET } from '../../services/reportTe
 import { subscribeExperimentResults } from '../../services/experiments.js'
 import { useTeamExperimentResults } from '../../hooks/useTeamExperimentResults.js'
 import RedMark from '../../components/grading/RedMark.jsx'
+import GradeReasons from '../../components/grading/GradeReasons.jsx'
 import ExperimentReport from '../../components/experiment/ExperimentReport.jsx'
 import SketchCanvas, { PromptInk } from '../../components/sketch/SketchCanvas.jsx'
 import { PROMPT_BOX_CLASS, GROUP_BOX_CLASS } from '../../components/sketch/promptBoxes.js'
@@ -401,6 +402,7 @@ function SectionsBody({ template, sub, includePrompts, includeScore, experimentR
                   </span>
                 )}
               </div>
+              {includeScore && <GradeReasons value={sub.gradeReasons?.[sec.id]} />}
               {includePrompts && sec.promptHtml && (
                 <div className="mb-2">
                   <PromptInk ink={answer.promptInk} readOnly>

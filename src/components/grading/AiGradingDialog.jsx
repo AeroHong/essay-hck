@@ -45,12 +45,17 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
   useEffect(() => { dialogRef.current?.showModal() }, [])
 
   // 문항 본문과 그림. 같은 그림(하위 문항이 함께 쓰는 공통 자료)은 이름 하나로 한 번만 첨부한다.
-  const { questions, images } = useMemo(() => {
+  const { guide, questions, images } = useMemo(() => {
     const found = new Map()
-    const labelOf = src => {
-      if (!found.has(src)) found.set(src, `문항그림-${found.size + 1}`)
-      return found.get(src)
+    const labeler = prefix => {
+      let n = 0
+      return src => {
+        if (!found.has(src)) found.set(src, `${prefix}-${++n}`)
+        return found.get(src)
+      }
     }
+    const guideText = template.descriptionHtml ? htmlToAiText(template.descriptionHtml, labeler('공통그림')).text : (template.description || '').trim()
+    const labelOf = labeler('문항그림')
     const groups = groupMap(template)
     const list = sections.map(section => {
       const before = { common: htmlToAiText(groups.get(section.groupId)?.promptHtml, labelOf), body: htmlToAiText(section.promptHtml, labelOf) }
@@ -62,7 +67,7 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
         questionText: [before.body.text, section.guidance].filter(Boolean).join('\n')
       }
     })
-    return { questions: list, images: [...found].map(([src, label]) => ({ src, label })) }
+    return { guide: guideText, questions: list, images: [...found].map(([src, label]) => ({ src, label })) }
   }, [template, sections])
 
   const targets = useMemo(() => questions.flatMap(q => entries.map(e => {
@@ -87,11 +92,11 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
   const asked = questions
     .map(q => ({ ...q, rubric: normalizeRubric(rubrics[q.section.id]), note: notes[q.section.id] || '', answers: chosen.filter(t => t.sectionId === q.section.id) }))
     .filter(q => q.answers.length)
-  const prompt = asked.length ? buildPrompt(asked) : ''
+  const prompt = asked.length ? buildPrompt(asked, guide) : ''
   const usedImages = images.filter(img => prompt.includes(`[그림: ${img.label}]`))
   const answerImages = chosen.filter(t => t.hasImage).length
 
-  const request = `첨부한 채점요청 파일을 처음부터 끝까지 읽고, 파일에 적힌 지시대로 답안 ${chosen.length}개를 모두 채점해 주세요.${usedImages.length ? ' 함께 첨부한 문항그림도 참고하세요.' : ''}`
+  const request = `첨부한 채점요청 파일을 처음부터 끝까지 읽고, 파일에 적힌 지시대로 답안 ${chosen.length}개를 모두 채점해 주세요.${usedImages.length ? ' 함께 첨부한 그림도 참고하세요.' : ''}`
   const toggleSection = id => {
     setExcluded(prev => { const next = new Set(prev); next.has(id) ? next.delete(id) : next.add(id); return next })
     setPart(0)
@@ -139,7 +144,7 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
       }
     }
     setFailedImages(failed)
-    setMessage(failed.length ? `그림 ${failed.length}장을 자동으로 받지 못했습니다. 아래에서 열어 저장해 주세요.` : '문항 그림을 받았습니다. 답안 파일과 함께 첨부하세요.')
+    setMessage(failed.length ? `그림 ${failed.length}장을 자동으로 받지 못했습니다. 아래에서 열어 저장해 주세요.` : '그림을 받았습니다. 답안 파일과 함께 첨부하세요.')
   }
 
   function importReply() {
@@ -225,11 +230,11 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
         </div>
         {chosen.length ? (
           <>
-            {usedImages.length > 0 && <p className={warnClass}>문항에 그림이 {usedImages.length}장 있습니다. 그림도 받아서 답안 파일과 함께 첨부해 주세요.</p>}
+            {usedImages.length > 0 && <p className={warnClass}>문항·공통 안내에 그림이 {usedImages.length}장 있습니다. 그림도 받아서 답안 파일과 함께 첨부해 주세요.</p>}
             {answerImages > 0 && <p className={warnClass}>그림이 든 답안이 {answerImages}개 있습니다. 답안 속 그림은 보내지 않으니 직접 확인해 주세요.</p>}
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" onClick={downloadPrompt} className={primaryBtn}>답안 파일 받기 ({partStudents.size}명 · {chosen.length}개)</button>
-              {usedImages.length > 0 && <button type="button" onClick={downloadImages} className={secondaryBtn}>문항 그림 받기 ({usedImages.length}장)</button>}
+              {usedImages.length > 0 && <button type="button" onClick={downloadImages} className={secondaryBtn}>그림 받기 ({usedImages.length}장)</button>}
               <button type="button" onClick={copyPrompt} className={secondaryBtn}>파일 대신 글로 복사</button>
             </div>
             <p role="status" className="text-xs font-medium text-indigo-700">{message}</p>

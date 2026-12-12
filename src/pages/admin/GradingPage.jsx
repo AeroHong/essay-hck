@@ -14,7 +14,7 @@ import AiGradingDialog from '../../components/grading/AiGradingDialog.jsx'
 import { sanitizePassageHtml } from '../../utils/sanitizeHtml.js'
 import { renderMathInElement } from '../../utils/mathExpression.js'
 import { groupMap } from '../../utils/questionTree.js'
-import { extraDeduction, gradableSections, hasRubricItems, isBlankAnswer, isCheckMode, isGradingEnabled, nextGrade, normalizeRubric, RUBRIC_MODES, totalOfScores, validChecks } from '../../utils/grading.js'
+import { extraDeduction, gradableSections, gradeReason, hasRubricItems, isBlankAnswer, isCheckMode, isGradingEnabled, nextGrade, normalizeRubric, RUBRIC_MODES, totalOfScores, validChecks } from '../../utils/grading.js'
 import { isAiGradable, loadSuggestions, storeSuggestions } from '../../utils/aiGrading.js'
 import { findUndoIndex, loadGradeHistory, storeGradeHistory } from '../../utils/gradeHistory.js'
 import { readRosterCache } from '../../utils/rosterCache.js'
@@ -206,8 +206,12 @@ export default function GradingPage() {
     setDrawnKey(next.score == null ? '' : key)
     setSavingCount(n => n + 1)
     const total = totalOfScores(sections.map(s => gradeOf(sub, s.id).score))
+    // 이미 이유까지 공개한 학생이면 학생 화면의 이유도 같이 바꾼다
+    const reason = sub.scoreReleased && sub.gradeReasons
+      ? gradeReason(normalizeRubric(rubrics[sectionId]), Number(sections.find(s => s.id === sectionId)?.maxScore) || 0, next)
+      : undefined
     try {
-      await saveSectionGrade(sub.id, sectionId, next, total)
+      await saveSectionGrade(sub.id, sectionId, next, total, reason)
       setSaveError('')
     } catch (err) {
       console.error('채점 저장 실패:', err)
@@ -218,11 +222,13 @@ export default function GradingPage() {
     }
   }
 
-  function change(next) {
-    if (!next || !current || !sec) return
-    undoRef.current.push({ subId: current.sub.id, secId: sec.id, before: gradeOf(current.sub, sec.id), after: next })
+  function record(entry, next) {
+    undoRef.current.push({ subId: entry.sub.id, secId: sec.id, before: gradeOf(entry.sub, sec.id), after: next })
     storeGradeHistory(assignmentId, undoRef.current)
-    store(current, sec.id, next)
+    store(entry, sec.id, next)
+  }
+  function change(next) {
+    if (next && current && sec) record(current, next)
   }
   const press = action => { if (current && sec) change(nextGrade(rubric, max, gradeOf(current.sub, sec.id), action)) }
 
@@ -349,6 +355,12 @@ export default function GradingPage() {
   const aiSections = sections.filter(isAiGradable)
   const done = sec ? gradedCount(sec.id) : 0
   const isBlank = e => isBlankAnswer(sec, e.sub.sections?.[sec.id])
+  // 아직 쓰고 있을 수 있는 미제출 학생은 한꺼번에 0점 주지 않는다
+  const blankUngraded = sec && max > 0 ? list.filter(e => e.sub.status === 'submitted' && isBlank(e) && gradeOf(e.sub, sec.id).score == null) : []
+  function zeroBlanks() {
+    if (!window.confirm(`이 문항에 답을 쓰지 않은 ${blankUngraded.length}명에게 0점을 줄까요? (${blankUngraded.map(e => e.code).join(', ')})\n이미 점수가 있는 학생은 바뀌지 않습니다.`)) return
+    for (const entry of blankUngraded) record(entry, { score: 0, checks: [] })
+  }
   const blankCount = sec ? list.filter(isBlank).length : 0
   const tone = on => (on ? 'border-red-400 bg-red-50 text-red-700' : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50')
   const bigClass = on => `flex items-center justify-center gap-2 rounded-xl border py-2.5 text-sm font-bold transition-colors disabled:opacity-40 ${tone(on)}`
@@ -412,6 +424,9 @@ export default function GradingPage() {
                 <div className="h-full bg-red-500 transition-all" style={{ width: `${(done / list.length) * 100}%` }} />
               </div>
               <p className="mb-2 mt-1 text-xs text-gray-500">{done === list.length ? '이 문항을 모두 채점했어요' : `${list.length - done}명 남음`}{blankCount > 0 && ` · 답 없음 ${blankCount}명`}</p>
+              {blankUngraded.length > 0 && (
+                <button onClick={zeroBlanks} className="mb-2 w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50">답 없음 {blankUngraded.length}명 모두 0점</button>
+              )}
               <div ref={listRef} className="grid max-h-[65vh] grid-cols-2 gap-1.5 overflow-y-auto p-0.5 lg:grid-cols-1">
                 {list.map(e => {
                   const score = gradeOf(e.sub, sec.id).score

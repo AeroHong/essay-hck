@@ -557,11 +557,13 @@ export async function saveGrading(subId, sectionScores) {
  * @param {string} sectionId
  * @param {{score:number|null, checks:string[]}} grade score가 null이면 미채점으로 되돌린다
  * @param {number|null} totalScore 이 점수를 반영한 총점
+ * @param {object|null} [reason] 이미 이유까지 공개한 제출물이면 바뀐 채점 이유(없으면 null). 공개 전이면 넘기지 않는다
  */
-export async function saveSectionGrade(subId, sectionId, grade, totalScore) {
+export async function saveSectionGrade(subId, sectionId, grade, totalScore, reason) {
   await updateDoc(doc(db, 'essaySubmissions', subId), {
     [`sections.${sectionId}.score`]: grade.score,
     [`sections.${sectionId}.scoreChecks`]: grade.checks,
+    ...(reason !== undefined && { [`gradeReasons.${sectionId}`]: reason || deleteField() }),
     totalScore,
     gradedAt: serverTimestamp(),
     gradedBy: auth.currentUser?.uid || '',
@@ -570,28 +572,16 @@ export async function saveSectionGrade(subId, sectionId, grade, totalScore) {
 }
 
 /**
- * 채점 결과(점수)를 학생 화면에 보여줄지 켜고 끈다. 저장(saveGrading)과 별개 동작 — 교사가
- * 채점을 다 마치기 전까지는 저장만 하고 공개하지 않을 수 있게 분리했다.
- * @param {string} subId
+ * 채점 결과를 학생 화면에 보여줄지 켜고 끈다. 저장(saveGrading)과 별개 동작 — 교사가 채점을 다 마치기
+ * 전까지는 저장만 하고 공개하지 않을 수 있게 분리했다. 화면에서는 services/gradeRelease.js를 통해 부른다.
+ * @param {Array<{id:string, reasons:object|null}>} entries reasons = 문항 id → 채점 이유. null이면 이유를 지운다
  * @param {boolean} released
  */
-export async function setScoreReleased(subId, released) {
-  await updateDoc(doc(db, 'essaySubmissions', subId), {
-    scoreReleased: released,
-    updatedAt: serverTimestamp()
-  })
-}
-
-/**
- * 여러 제출물의 채점 공개 여부를 한 번에 바꾼다 (대시보드의 "전체 공개/비공개" 버튼용).
- * @param {string[]} submissionIds
- * @param {boolean} released
- */
-export async function releaseScores(submissionIds, released) {
-  if (submissionIds.length === 0) return
+export async function releaseScores(entries, released) {
+  if (entries.length === 0) return
   const batch = writeBatch(db)
-  for (const id of submissionIds) {
-    batch.update(doc(db, 'essaySubmissions', id), { scoreReleased: released, updatedAt: serverTimestamp() })
+  for (const { id, reasons } of entries) {
+    batch.update(doc(db, 'essaySubmissions', id), { scoreReleased: released, gradeReasons: reasons || deleteField(), updatedAt: serverTimestamp() })
   }
   await batch.commit()
 }

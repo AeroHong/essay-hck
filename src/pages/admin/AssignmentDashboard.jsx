@@ -2,11 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ref, onValue } from 'firebase/database'
 import { useAuth } from '../../App.jsx'
-import { getAssignment, getPassage, subscribeSubmissions, reopenSubmission, restartSubmissionTimer, updateAssignment, releaseScores, getAssignmentClassrooms, startExam, pauseExam, resumeExam, openMakeupExam, clearMakeupExam, linkSubmissionToRoster, forceSubmitSubmission, saveTeacherMemo, subscribeTeacherMemos } from '../../services/essay.js'
+import { getAssignment, getPassage, subscribeSubmissions, reopenSubmission, restartSubmissionTimer, updateAssignment, getAssignmentClassrooms, startExam, pauseExam, resumeExam, openMakeupExam, clearMakeupExam, linkSubmissionToRoster, forceSubmitSubmission, saveTeacherMemo, subscribeTeacherMemos } from '../../services/essay.js'
 import { releaseFeedbackForAssignment } from '../../services/feedback.js'
 import { getTemplate } from '../../services/reportTemplates.js'
+import { releaseGrades } from '../../services/gradeRelease.js'
 import { isAutoSection } from '../../utils/sectionTypes.js'
-import { isGradingEnabled, usesSectionsType } from '../../utils/grading.js'
+import { isGradingEnabled, showsGradeReasons, usesSectionsType } from '../../utils/grading.js'
 import { rtdb } from '../../firebase.js'
 import AiFlagBadge from '../../components/AiFlagBadge.jsx'
 import PresenceBadge from '../../components/PresenceBadge.jsx'
@@ -243,12 +244,31 @@ export default function AssignmentDashboard() {
   // GradingPanel)과 별개로, 채점을 다 마친 뒤 한 번에 전체 공개/비공개하고 싶을 때 쓴다.
   async function handleReleaseAll(released) {
     const label = released ? '전체 공개' : '전체 비공개'
-    if (!window.confirm(`채점 결과를 ${submissions.length}명 학생에게 ${label} 처리할까요?`)) return
+    const reasonNote = released && showsGradeReasons(assignment) ? '\n\n점수와 함께 채점 이유(고른 감점 항목, 기준별 충족 여부)도 학생에게 보입니다. 아직 시험을 보지 않은 반이 있다면 나중에 공개하세요.' : ''
+    if (!window.confirm(`채점 결과를 ${submissions.length}명 학생에게 ${label} 처리할까요?${reasonNote}`)) return
     setReleasingAll(true)
     try {
-      await releaseScores(submissions.map(s => s.id), released)
+      await releaseGrades({ assignment, template, submissions, released })
     } catch (err) {
       console.error('채점 공개 상태 일괄 변경 실패:', err)
+      alert('처리 중 오류가 발생했습니다.')
+    } finally {
+      setReleasingAll(false)
+    }
+  }
+
+  // 채점 이유를 보여 줄지 — 이미 점수를 공개한 학생에게도 바로 적용한다
+  async function handleShowReasons(show) {
+    const releasedSubs = submissions.filter(s => s.scoreReleased)
+    if (releasedSubs.length > 0 && !window.confirm(`이미 점수를 공개한 ${releasedSubs.length}명에게 채점 이유를 ${show ? '보여 줄까요' : '숨길까요'}?`)) return
+    setReleasingAll(true)
+    try {
+      await updateAssignment(assignmentId, { showGradeReasons: show })
+      const next = { ...assignment, showGradeReasons: show }
+      setAssignment(a => ({ ...a, showGradeReasons: show }))
+      if (releasedSubs.length > 0) await releaseGrades({ assignment: next, template, submissions: releasedSubs, released: true })
+    } catch (err) {
+      console.error('채점 이유 공개 설정 실패:', err)
       alert('처리 중 오류가 발생했습니다.')
     } finally {
       setReleasingAll(false)
@@ -839,8 +859,12 @@ export default function AssignmentDashboard() {
                 disabled={releasingAll}
                 className="rounded-lg border border-indigo-200 px-3 py-1.5 text-xs font-medium text-indigo-600 transition-colors hover:bg-indigo-50 disabled:opacity-40"
               >
-                점수 전체 공개
+                {releasingAll ? '처리 중…' : '점수 전체 공개'}
               </button>
+              <label className="flex items-center gap-1.5 text-xs text-gray-600" title="고른 감점 항목과 기준별 충족 여부를 점수와 함께 보여 줍니다. 모범답안은 보이지 않습니다.">
+                <input type="checkbox" checked={showsGradeReasons(assignment)} disabled={releasingAll} onChange={e => handleShowReasons(e.target.checked)} />
+                채점 이유도
+              </label>
               <button
                 onClick={() => handleReleaseAll(false)}
                 disabled={releasingAll}
