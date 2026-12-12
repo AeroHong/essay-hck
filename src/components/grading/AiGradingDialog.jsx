@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { answerToken, buildPrompt, htmlToAiText, parseReply, redactIdentity } from '../../utils/aiGrading.js'
+import { answerToken, buildPrompt, htmlToAiText, parseReply, promptFileName, redactIdentity } from '../../utils/aiGrading.js'
 import { isBlankAnswer, normalizeRubric, RUBRIC_MODES } from '../../utils/grading.js'
 import { groupMap } from '../../utils/questionTree.js'
 
@@ -20,7 +20,6 @@ function saveBlob(blob, filename) {
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 10000)
 }
-const fileSafe = name => name.replace(/[/\\?%*:|"<>#]/g, '_').slice(0, 60)
 
 /**
  * 내 AI로 채점 제안 받기 — 여러 문항의 답안을 문항별로 묶은 파일을 평소 쓰는 AI에 첨부하고, 받은 답을 붙여 넣는다.
@@ -112,8 +111,7 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
     }
   }
   async function downloadPrompt() {
-    const suffix = partCount > 1 ? `_${partIndex + 1}` : ''
-    saveBlob(new Blob([prompt], { type: 'text/plain;charset=utf-8' }), `채점요청_${fileSafe(title)}${suffix}.txt`)
+    saveBlob(new Blob([prompt], { type: 'text/plain;charset=utf-8' }), promptFileName(title, asked.map(q => q.label), partCount > 1 ? partIndex + 1 : 0))
     const copied = await copyText(request, '파일을 받았습니다. AI에 첨부하고, 대화창에서 Ctrl+V를 누르면 부탁하는 말이 들어갑니다.')
     if (!copied) setMessage('파일을 받았습니다. AI에 첨부하고 "파일에 적힌 지시대로 채점해 줘"라고 보내세요.')
   }

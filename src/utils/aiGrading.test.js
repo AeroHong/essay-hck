@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest'
-import { answerToken, buildPrompt, htmlToAiText, isAiGradable, parseReply, redactIdentity } from './aiGrading.js'
+import { answerToken, buildPrompt, htmlToAiText, isAiGradable, parseReply, promptFileName, redactIdentity } from './aiGrading.js'
 import { normalizeRubric } from './grading.js'
 import { createMathHtml } from './mathExpression.js'
 
@@ -117,5 +117,14 @@ describe('감점 방식 연계', () => {
       u1: { score: 2.5, checks: ['u', 'f'], reason: '단위와 식' }, u2: { score: 5, checks: [], reason: '좋음' }, u3: { score: 0, checks: [], reason: '무관' }
     })
     expect(parseReply(`${c1} | 0 | ?\n${c2} | -0.5 | ?\n${c3} | 3 | 없는 번호`, D)).toMatchObject({ count: 0, problems: [expect.any(String), expect.any(String), expect.any(String)] })
+  })
+})
+
+describe('답안 파일 이름', () => {
+  it('문항 번호를 넣고, 여러 문항이면 여러 문항이라고 쓴다', () => {
+    expect(promptFileName('천체운동과 중력', ['문항 1'])).toBe('채점요청_천체운동과 중력_문항 1.txt')
+    expect(promptFileName('평가', ['1-2'], 2)).toBe('채점요청_평가_문항 1-2_2번째 묶음.txt')
+    expect(promptFileName('1/2학기', ['탈출: 속도'])).toBe('채점요청_1_2학기_탈출_ 속도.txt')
+    expect(promptFileName('평가', ['문항 1', '문항 2'])).toBe('채점요청_평가_여러 문항.txt')
   })
 })

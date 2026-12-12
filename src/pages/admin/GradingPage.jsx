@@ -16,6 +16,7 @@ import { renderMathInElement } from '../../utils/mathExpression.js'
 import { groupMap } from '../../utils/questionTree.js'
 import { extraDeduction, gradableSections, hasRubricItems, isBlankAnswer, isCheckMode, isGradingEnabled, nextGrade, normalizeRubric, RUBRIC_MODES, totalOfScores, validChecks } from '../../utils/grading.js'
 import { isAiGradable, loadSuggestions, storeSuggestions } from '../../utils/aiGrading.js'
+import { findUndoIndex, loadGradeHistory, storeGradeHistory } from '../../utils/gradeHistory.js'
 import { readRosterCache } from '../../utils/rosterCache.js'
 import { resolveStudentIdentity, compareStudentIdentity } from '../../utils/studentIdentity.js'
 
@@ -91,7 +92,8 @@ export default function GradingPage() {
   const [suggestions, setSuggestions] = useState(() => loadSuggestions(assignmentId)) // 문항 → 제출물 → AI 제안
   // 서버 구독보다 먼저 보이는 채점 — 빠르게 이어 눌러도 직전 값 위에 쌓이도록 ref로 들고 있는다
   const localRef = useRef(new Map())
-  const undoRef = useRef([])
+  const undoRef = useRef(null)
+  if (!undoRef.current) undoRef.current = loadGradeHistory(assignmentId)
   const listRef = useRef(null)
 
   useEffect(() => {
@@ -218,7 +220,8 @@ export default function GradingPage() {
 
   function change(next) {
     if (!next || !current || !sec) return
-    undoRef.current.push({ subId: current.sub.id, secId: sec.id, grade: gradeOf(current.sub, sec.id) })
+    undoRef.current.push({ subId: current.sub.id, secId: sec.id, before: gradeOf(current.sub, sec.id), after: next })
+    storeGradeHistory(assignmentId, undoRef.current)
     store(current, sec.id, next)
   }
   const press = action => { if (current && sec) change(nextGrade(rubric, max, gradeOf(current.sub, sec.id), action)) }
@@ -233,12 +236,13 @@ export default function GradingPage() {
   }
 
   // 되돌리기는 지금 보고 있는 학생·문항의 채점만 — 다른 학생 점수가 모르는 사이에 바뀌지 않게
-  const findUndo = () => undoRef.current.findLastIndex(h => h.subId === current?.sub.id && h.secId === sec?.id)
+  const findUndo = () => (current && sec ? findUndoIndex(undoRef.current, current.sub.id, sec.id, gradeOf(current.sub, sec.id)) : -1)
   function undo() {
     const index = findUndo()
     if (index < 0) return
     const [last] = undoRef.current.splice(index, 1)
-    store(current, sec.id, last.grade)
+    storeGradeHistory(assignmentId, undoRef.current)
+    store(current, sec.id, last.before)
   }
 
   function selectSection(id) {

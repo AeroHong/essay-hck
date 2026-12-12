@@ -225,6 +225,19 @@ export function parseReply(reply, targets) {
   return { suggestions, count, problems, unknown }
 }
 
+const fileSafe = name => name.replace(/[/\\?%*:|"<>#]/g, '_').trim()
+
+/**
+ * 답안 파일 이름 — "채점요청_평가 제목_문항 1-1.txt". 문항이 둘 이상이면 "여러 문항"이라고 쓴다.
+ * @param {string} title
+ * @param {string[]} labels 파일에 든 문항 이름
+ * @param {number} [part] 나눠 보낼 때 몇 번째 묶음인지(1부터), 하나뿐이면 0
+ */
+export function promptFileName(title, labels, part = 0) {
+  const question = labels.length > 1 ? '여러 문항' : /^\d/.test(labels[0] || '') ? `문항 ${labels[0]}` : labels[0] || '문항'
+  return `채점요청_${fileSafe(title).slice(0, 60)}_${fileSafe(question).slice(0, 30)}${part ? `_${part}번째 묶음` : ''}.txt`
+}
+
 // ── 제안 보관 — 확정 전 임시 자료라 교사의 이 브라우저에만 둔다 ─────────────────────
 const storageKey = assignmentId => `essayAiSuggestions:${assignmentId}`
 
