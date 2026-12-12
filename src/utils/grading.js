@@ -26,8 +26,14 @@ export const RUBRIC_MODES = {
   num: { label: '점수 직접 입력', help: '숫자키가 그대로 점수가 됩니다. 0.5점 단위는 칸에 직접 쓰세요.' },
   ox: { label: '맞음 / 틀림', help: '만점 아니면 0점만 줍니다.' },
   criteria: { label: '기준별 체크 (더하기)', help: '해당하는 기준을 모두 고르면 점수를 더합니다.' },
+  deductions: { label: '감점 (만점에서 빼기)', help: '만점에서 시작해 해당하는 감점을 모두 고릅니다. 목록에 없는 감점은 − 키로 0.5점씩 뺍니다.' },
   levels: { label: '단계에서 고르기', help: '미리 정한 단계 중 하나를 고릅니다.' }
 }
+/** 항목 목록을 쓰는 방식 — 목록은 rubric[mode]에 있다 */
+export const hasRubricItems = mode => mode === 'criteria' || mode === 'deductions' || mode === 'levels'
+/** 여러 항목을 체크하는 방식(더하기·빼기) */
+export const isCheckMode = mode => mode === 'criteria' || mode === 'deductions'
+export const SCORE_STEP = 0.5
 
 const cleanItems = items => (Array.isArray(items) ? items : [])
   .map(it => ({ id: String(it?.id || ''), text: String(it?.text || ''), points: Number(it?.points) || 0 }))
@@ -37,6 +43,7 @@ export function normalizeRubric(raw) {
   return {
     mode: RUBRIC_MODES[raw?.mode] ? raw.mode : 'num',
     criteria: cleanItems(raw?.criteria),
+    deductions: cleanItems(raw?.deductions),
     levels: cleanItems(raw?.levels),
     aiNote: String(raw?.aiNote || '') // AI에게 함께 보낼 모범답안·안내(utils/aiGrading.js)
   }
@@ -57,8 +64,8 @@ export function finishRubrics(rubrics, sections) {
   for (const { id } of sections) {
     const raw = rubrics[id]
     if (!raw) continue
-    const rubric = normalizeRubric({ ...raw, criteria: finishRubricRows(raw.criteria), levels: finishRubricRows(raw.levels), aiNote: (raw.aiNote || '').trim() })
-    if (rubric.mode !== 'num' || rubric.aiNote || rubric.criteria.length || rubric.levels.length) out[id] = rubric
+    const rubric = normalizeRubric({ ...raw, criteria: finishRubricRows(raw.criteria), deductions: finishRubricRows(raw.deductions), levels: finishRubricRows(raw.levels), aiNote: (raw.aiNote || '').trim() })
+    if (rubric.mode !== 'num' || rubric.aiNote || rubric.criteria.length || rubric.deductions.length || rubric.levels.length) out[id] = rubric
   }
   return out
 }
@@ -69,16 +76,28 @@ const clampScore = (n, max) => round(Math.max(0, max > 0 ? Math.min(max, n) : n)
 export const sumPoints = items => round((items || []).reduce((sum, it) => sum + (Number(it.points) || 0), 0))
 
 export function scoreOfChecks(rubric, max, checks) {
+  if (rubric.mode === 'deductions') return clampScore(max - sumPoints(rubric.deductions.filter(c => checks.includes(c.id))), max)
   return clampScore(sumPoints(rubric.criteria.filter(c => checks.includes(c.id))), max)
 }
 
 /**
  * 저장된 채점에서 지금도 유효한 체크 목록. 재생 화면에서 점수만 따로 고쳤거나 기준이 바뀌어 합이 맞지 않으면
- * 체크는 버린다(점수가 우선).
+ * 체크는 버린다(점수가 우선). 감점 방식은 목록에 없는 감점을 더 뺄 수 있어서, 점수가 체크한 것보다 낮은 것은 괜찮다.
  */
 export function validChecks(rubric, max, grade) {
-  const checks = (grade?.checks || []).filter(id => rubric.criteria.some(c => c.id === id))
-  return checks.length && scoreOfChecks(rubric, max, checks) === grade.score ? checks : []
+  if (grade?.score == null || !isCheckMode(rubric.mode)) return []
+  const checks = (grade.checks || []).filter(id => rubric[rubric.mode].some(c => c.id === id))
+  if (!checks.length) return []
+  const expected = scoreOfChecks(rubric, max, checks)
+  return expected === grade.score || (rubric.mode === 'deductions' && grade.score < expected) ? checks : []
+}
+
+/** 감점 방식에서 목록에 없이 더 뺀 점수. 체크 없는 0점은 감점을 쌓은 것이 아니라 '0점'으로 본다. */
+export function extraDeduction(rubric, max, grade) {
+  if (rubric.mode !== 'deductions' || grade?.score == null) return 0
+  const checks = validChecks(rubric, max, grade)
+  if (!checks.length && grade.score === 0) return 0
+  return round(Math.max(0, scoreOfChecks(rubric, max, checks) - grade.score))
 }
 
 const ungraded = () => ({ score: null, checks: [] })
@@ -88,7 +107,7 @@ const ungraded = () => ({ score: null, checks: [] })
  * @param {object} rubric normalizeRubric 결과
  * @param {number} max 배점(0이면 배점 없음)
  * @param {{score:number|null, checks?:string[]}} grade 지금 채점
- * @param {'full'|'zero'|number} action 숫자는 누른 숫자키(1~9)
+ * @param {'full'|'zero'|'minus'|'plus'|number} action 숫자는 누른 숫자키(1~9), minus·plus는 0.5점씩
  * @returns {{score:number|null, checks:string[]}|null} 할 일이 없으면 null
  */
 export function nextGrade(rubric, max, grade, action) {
@@ -99,6 +118,22 @@ export function nextGrade(rubric, max, grade, action) {
     return toggle(max, rubric.mode === 'criteria' && scoreOfChecks(rubric, max, all) === max ? all : [])
   }
   if (action === 'zero') return toggle(0)
+  if (action === 'minus' || action === 'plus') {
+    if (!(max > 0) || (rubric.mode !== 'num' && rubric.mode !== 'deductions')) return null
+    const now = validChecks(rubric, max, grade)
+    const top = rubric.mode === 'deductions' ? scoreOfChecks(rubric, max, now) : max // 체크한 감점보다 위로는 못 올린다
+    const from = grade?.score ?? (action === 'minus' ? max : 0)
+    const score = round(Math.min(top, Math.max(0, from + (action === 'minus' ? -SCORE_STEP : SCORE_STEP))))
+    return score === grade?.score ? null : { score, checks: now }
+  }
+  if (rubric.mode === 'deductions') {
+    const item = rubric.deductions[action - 1]
+    if (!item || !(max > 0)) return null
+    const now = validChecks(rubric, max, grade)
+    const extra = extraDeduction(rubric, max, grade)
+    const checks = now.includes(item.id) ? now.filter(id => id !== item.id) : [...now, item.id]
+    return { score: clampScore(scoreOfChecks(rubric, max, checks) - extra, max), checks }
+  }
   if (rubric.mode === 'levels') {
     const level = rubric.levels[action - 1]
     return level ? toggle(clampScore(level.points, max)) : null

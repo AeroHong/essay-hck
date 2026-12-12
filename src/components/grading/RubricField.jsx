@@ -1,5 +1,5 @@
 import React from 'react'
-import { normalizeRubric, RUBRIC_MODES } from '../../utils/grading.js'
+import { hasRubricItems, normalizeRubric, RUBRIC_MODES } from '../../utils/grading.js'
 import { firstRubricRow, RubricRows } from './RubricEditor.jsx'
 
 const fieldClass = 'w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300'
@@ -11,11 +11,11 @@ const fieldClass = 'w-full rounded-lg border border-gray-200 bg-white px-2 py-1.
 export default function RubricField({ value, max, label, onChange }) {
   const mode = value?.mode || normalizeRubric(value).mode
   const rows = value?.[mode] || []
-  const hasRows = mode === 'criteria' || mode === 'levels'
+  const hasRows = hasRubricItems(mode)
   const patch = change => onChange({ mode, ...value, ...change })
   const changeMode = next => patch({
     mode: next,
-    ...((next === 'criteria' || next === 'levels') && !value?.[next]?.length && { [next]: [firstRubricRow(next, max)] })
+    ...(hasRubricItems(next) && !value?.[next]?.length && { [next]: [firstRubricRow(next, max)] })
   })
   return (
     <div className="space-y-3 rounded-xl border border-dashed border-gray-200 bg-gray-50 p-3">

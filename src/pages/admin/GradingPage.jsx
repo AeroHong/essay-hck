@@ -14,7 +14,7 @@ import AiGradingDialog from '../../components/grading/AiGradingDialog.jsx'
 import { sanitizePassageHtml } from '../../utils/sanitizeHtml.js'
 import { renderMathInElement } from '../../utils/mathExpression.js'
 import { groupMap } from '../../utils/questionTree.js'
-import { gradableSections, isBlankAnswer, isGradingEnabled, nextGrade, normalizeRubric, RUBRIC_MODES, totalOfScores, validChecks } from '../../utils/grading.js'
+import { extraDeduction, gradableSections, hasRubricItems, isBlankAnswer, isCheckMode, isGradingEnabled, nextGrade, normalizeRubric, RUBRIC_MODES, totalOfScores, validChecks } from '../../utils/grading.js'
 import { isAiGradable, loadSuggestions, storeSuggestions } from '../../utils/aiGrading.js'
 import { readRosterCache } from '../../utils/rosterCache.js'
 import { resolveStudentIdentity, compareStudentIdentity } from '../../utils/studentIdentity.js'
@@ -61,7 +61,7 @@ function ScoreInput({ score, max, onCommit, onEnter }) {
 
 /**
  * 문항별 이어 채점 — 한 문항을 고르고 학생을 차례로 넘기며 채점한다. 누르는 즉시 저장한다.
- * 단축키: 0 만점, 1~9 기준, X 0점(같은 키를 다시 누르면 지움), Enter 다음, ← 이전, → 건너뛰기,
+ * 단축키: 0 만점, 1~9 기준, X 0점(같은 키를 다시 누르면 지움), −/+ 0.5점씩(직접 입력·감점), Enter 다음, ← 이전, → 건너뛰기,
  * A AI 제안대로, Z 되돌리기.
  */
 export default function GradingPage() {
@@ -192,6 +192,7 @@ export default function GradingPage() {
   const position = list.indexOf(current)
   const grade = current && sec ? gradeOf(current.sub, sec.id) : { score: null, checks: [] }
   const checks = validChecks(rubric, max, grade)
+  const extra = extraDeduction(rubric, max, grade)
   const suggestion = current && sec ? suggestionOf(current.sub, sec.id) : null
   const pending = grade.score == null ? suggestion : null // 아직 확정하지 않은 제안
   const gradedCount = sectionId => list.filter(e => gradeOf(e.sub, sectionId).score != null).length
@@ -262,6 +263,8 @@ export default function GradingPage() {
     const digit = /^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1]
     if (digit) press(digit === '0' ? 'full' : Number(digit))
     else if (e.code === 'KeyX') press('zero')
+    else if (e.code === 'Minus' || e.code === 'NumpadSubtract') press('minus')
+    else if (e.code === 'Equal' || e.code === 'NumpadAdd') press('plus')
     else if (e.code === 'KeyA') acceptSuggestion()
     else if (e.code === 'KeyZ') undo()
     else if (e.code === 'ArrowLeft') goPrev()
@@ -305,7 +308,7 @@ export default function GradingPage() {
     }
   }
   async function changeMode(mode) {
-    const needsItems = (mode === 'criteria' && !rubric.criteria.length) || (mode === 'levels' && !rubric.levels.length)
+    const needsItems = hasRubricItems(mode) && !rubric[mode].length
     setEditing(false)
     if (await storeRubric({ mode })) setEditing(needsItems)
   }
@@ -337,8 +340,8 @@ export default function GradingPage() {
     }]
   }
   const currentKey = current && sec ? gradeKey(current.sub.id, sec.id) : ''
-  const pendingItems = pending?.checks.length ? `충족: ${rubric.criteria.filter(c => pending.checks.includes(c.id)).map(c => c.text).join(', ')}` : ''
-  const items = rubric.mode === 'criteria' ? rubric.criteria : rubric.mode === 'levels' ? rubric.levels : []
+  const items = hasRubricItems(rubric.mode) ? rubric[rubric.mode] : []
+  const pendingItems = pending?.checks.length ? `${rubric.mode === 'deductions' ? '감점' : '충족'}: ${items.filter(c => pending.checks.includes(c.id)).map(c => c.text).join(', ')}` : ''
   const aiSections = sections.filter(isAiGradable)
   const done = sec ? gradedCount(sec.id) : 0
   const isBlank = e => isBlankAnswer(sec, e.sub.sections?.[sec.id])
@@ -499,15 +502,22 @@ export default function GradingPage() {
                   <button onClick={() => press('zero')} aria-pressed={grade.score === 0} className={bigClass(grade.score === 0)}>／ 0점 <Key>X</Key></button>
                 </div>
                 {!editing && items.map((it, i) => {
-                  const on = rubric.mode === 'criteria' ? checks.includes(it.id) : grade.score === it.points
+                  const on = isCheckMode(rubric.mode) ? checks.includes(it.id) : grade.score === it.points
                   return (
                     <button key={it.id} onClick={() => press(i + 1)} aria-pressed={on} className={`flex w-full items-start gap-2 rounded-xl border px-3 py-2 text-left text-sm transition-colors ${tone(on)}`}>
                       <Key>{i + 1}</Key>
                       <span className="min-w-0 flex-1">{it.text}</span>
-                      <span className="whitespace-nowrap font-bold tabular-nums">{rubric.mode === 'criteria' ? '+' : ''}{it.points}점</span>
+                      <span className="whitespace-nowrap font-bold tabular-nums">{{ criteria: '+', deductions: '−' }[rubric.mode] || ''}{it.points}점</span>
                     </button>
                   )
                 })}
+                {(rubric.mode === 'deductions' || rubric.mode === 'num') && max > 0 && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button onClick={() => press('minus')} className={`${secondaryBtn} px-2`}>−0.5점 <Key>−</Key></button>
+                    <button onClick={() => press('plus')} className={`${secondaryBtn} px-2`}>+0.5점 <Key>+</Key></button>
+                  </div>
+                )}
+                {extra > 0 && <p className="text-xs text-gray-500">{checks.length ? '고른 항목 말고 ' : ''}{extra}점을 더 뺐습니다.</p>}
                 {rubric.mode === 'num' && (
                   <ScoreInput key={`${currentKey}${grade.score}`} score={grade.score} max={max} onCommit={score => change({ score, checks: [] })} onEnter={advance} />
                 )}
@@ -518,7 +528,7 @@ export default function GradingPage() {
               <div className={`${cardClass} space-y-2`}>
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-bold text-gray-700">이 문항의 채점 방식</h2>
-                  {(rubric.mode === 'criteria' || rubric.mode === 'levels') && !editing && (
+                  {hasRubricItems(rubric.mode) && !editing && (
                     <button onClick={() => setEditing(true)} className="text-xs font-medium text-indigo-600 hover:text-indigo-800">기준 편집</button>
                   )}
                 </div>
@@ -560,6 +570,7 @@ export default function GradingPage() {
               <div className={`${cardClass} grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-1.5 text-xs text-gray-500`}>
                 <span><Key>0</Key></span><span>만점, 한 번 더 누르면 지움</span>
                 <span><Key>1</Key> ~ <Key>9</Key></span><span>기준에 따른 점수</span>
+                <span><Key>−</Key> <Key>+</Key></span><span>0.5점씩 빼기 / 더하기</span>
                 <span><Key>X</Key></span><span>0점, 한 번 더 누르면 지움</span>
                 <span><Key>Enter</Key></span><span>다음 학생</span>
                 <span><Key>←</Key> <Key>→</Key></span><span>이전 학생 / 건너뛰기</span>

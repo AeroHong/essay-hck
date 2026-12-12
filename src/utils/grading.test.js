@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { finishRubrics, isBlankAnswer, isGradingEnabled, gradableSections, nextGrade, normalizeRubric, totalOfScores, validChecks } from './grading.js'
+import { extraDeduction, finishRubrics, isBlankAnswer, isGradingEnabled, gradableSections, nextGrade, normalizeRubric, totalOfScores, validChecks } from './grading.js'
 
 describe('채점 사용 여부', () => {
   it('gradingEnabled가 있으면 그 값, 없으면 예전 규칙(서술형 평가-문항만)', () => {
@@ -92,8 +92,45 @@ describe('문항 편집 화면의 기준 저장', () => {
       gone: { mode: 'ox' }
     }, [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }])
     expect(out).toEqual({
-      a: { mode: 'criteria', criteria: [{ id: '1', text: '식', points: 1.5 }], levels: [], aiNote: '' },
-      b: { mode: 'num', criteria: [], levels: [], aiNote: '첫 줄\n둘째 줄' }
+      a: { mode: 'criteria', criteria: [{ id: '1', text: '식', points: 1.5 }], deductions: [], levels: [], aiNote: '' },
+      b: { mode: 'num', criteria: [], deductions: [], levels: [], aiNote: '첫 줄\n둘째 줄' }
     })
+  })
+})
+
+describe('감점 방식', () => {
+  const r = normalizeRubric({ mode: 'deductions', deductions: [{ id: 'u', text: '단위', points: 0.5 }, { id: 'd', text: '자릿수', points: 0.5 }, { id: 'f', text: '식', points: 3 }] })
+  const run = (actions, max = 5, start = { score: null, checks: [] }) => actions.reduce((g, a) => nextGrade(r, max, g, a) || g, start)
+
+  it('만점에서 고른 감점을 빼고, 다시 누르면 되돌린다', () => {
+    expect(run([1])).toEqual({ score: 4.5, checks: ['u'] })
+    expect(run([1, 2, 3])).toEqual({ score: 1, checks: ['u', 'd', 'f'] })
+    expect(run([1, 1])).toEqual({ score: 5, checks: [] })
+    expect(run([3, 1, 2], 3)).toEqual({ score: 0, checks: ['f', 'u', 'd'] })
+    expect(run([9])).toEqual({ score: null, checks: [] })
+    expect(nextGrade(r, 0, { score: null, checks: [] }, 1)).toBeNull()
+  })
+
+  it('목록에 없는 감점은 0.5점씩 더 빼고, 항목을 바꿔도 유지한다', () => {
+    const g = run([1, 'minus', 'minus'])
+    expect(g).toEqual({ score: 3.5, checks: ['u'] })
+    expect(validChecks(r, 5, g)).toEqual(['u'])
+    expect(extraDeduction(r, 5, g)).toBe(1)
+    expect(run([2], 5, g)).toEqual({ score: 3, checks: ['u', 'd'] })
+    expect(run(['plus', 'plus', 'plus'], 5, g)).toEqual({ score: 4.5, checks: ['u'] })
+    expect(run(['minus'])).toEqual({ score: 4.5, checks: [] })
+  })
+
+  it('만점·0점은 그대로 쓰고, 0점 뒤에 항목을 고르면 만점부터 다시 뺀다', () => {
+    expect(run(['full'])).toEqual({ score: 5, checks: [] })
+    expect(run(['full', 'full'])).toEqual({ score: null, checks: [] })
+    expect(run(['zero', 1])).toEqual({ score: 4.5, checks: ['u'] })
+    expect(validChecks(r, 5, { score: 5, checks: ['u'] })).toEqual([])
+  })
+
+  it('점수 직접 입력도 0.5점씩 움직이고, 맞음/틀림은 움직이지 않는다', () => {
+    expect(nextGrade(normalizeRubric(), 5, { score: 3, checks: [] }, 'minus')).toEqual({ score: 2.5, checks: [] })
+    expect(nextGrade(normalizeRubric(), 5, { score: 5, checks: [] }, 'plus')).toBeNull()
+    expect(nextGrade(normalizeRubric({ mode: 'ox' }), 5, { score: 5, checks: [] }, 'minus')).toBeNull()
   })
 })

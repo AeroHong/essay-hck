@@ -75,6 +75,7 @@ export function redactIdentity(text, self, others = []) {
 /** 실제로 쓸 수 있는 기준이 있는 방식만 그 방식대로 묻고, 비어 있으면 점수를 직접 묻는다 */
 function askMode(rubric) {
   if (rubric.mode === 'criteria' && rubric.criteria.length) return 'criteria'
+  if (rubric.mode === 'deductions' && rubric.deductions.length) return 'deductions'
   if (rubric.mode === 'levels' && rubric.levels.length) return 'levels'
   return rubric.mode === 'ox' ? 'ox' : 'num'
 }
@@ -88,6 +89,18 @@ function describeAsk({ rubric, max }) {
       sample: rubric.criteria.length > 1 ? '1,2' : '1'
     }
   }
+  if (mode === 'deductions') {
+    return {
+      standard: [
+        `만점(${max}점)에서 시작해, 아래 감점 항목에 해당하는지 하나씩 따로 판단하세요.`,
+        ...rubric.deductions.map((c, i) => `${i + 1}. ${c.text} (-${c.points}점)`),
+        '목록에 없는 잘못이 있으면 점수에 넣지 말고 근거에 적으세요.'
+      ],
+      // 숫자 0은 '감점 없음'인지 '0점'인지 헷갈리므로 쓰지 못하게 한다(readDeductions에서도 받지 않는다)
+      value: '해당하는 감점 번호(쉼표로 구분). 감점할 것이 없으면 "만점", 답이 전혀 맞지 않아 점수를 줄 수 없으면 "0점". 숫자 0만 쓰지 마세요.',
+      sample: '1'
+    }
+  }
   if (mode === 'levels') {
     const points = [...new Set(rubric.levels.map(l => l.points))]
     return {
@@ -97,7 +110,7 @@ function describeAsk({ rubric, max }) {
     }
   }
   if (mode === 'ox') return { standard: [`맞으면 ${max}점, 틀리면 0점만 줍니다.`], value: `점수(${max} 또는 0)`, sample: max }
-  return { standard: [`0점부터 ${max}점까지 줍니다. 부분점수도 줄 수 있습니다.`], value: '점수(숫자만)', sample: max }
+  return { standard: [`0점부터 ${max}점까지 줍니다. ${rubric.mode === 'deductions' ? '만점에서 시작해 잘못마다 0.5점 단위로 감점하고, 무엇을 감점했는지 근거에 적으세요.' : '부분점수도 줄 수 있습니다.'}`], value: '점수(숫자만)', sample: max }
 }
 
 /**
@@ -152,6 +165,14 @@ function readCriteria(cell, count) {
   return picked.every(n => n >= 1 && n <= count) ? picked : null
 }
 
+/** 감점 번호 읽기. 'zero'는 점수를 줄 수 없는 답, null은 읽지 못함 */
+function readDeductions(cell, count) {
+  const body = cell.replace(/["'“”]/g, '').trim()
+  if (/^(만점|감점\s*없음|없음)$/.test(body)) return []
+  if (/^0\s*점$/.test(body)) return 'zero'
+  return /^0$|^[-–—]$/.test(body) ? null : readCriteria(body, count)
+}
+
 /**
  * AI의 답을 읽는다. 표(| 또는 탭)·코드 블록·굵은 글씨가 섞여 있어도 되고, 번호가 없는 줄(머리글·인사말)은 넘어간다.
  * 애매한 값은 짐작하지 않고 problems로 돌려준다.
@@ -185,6 +206,11 @@ export function parseReply(reply, targets) {
       if (!picked) { problems.push(`${who}: 기준 번호를 읽지 못했습니다 (${cells[0] || '빈칸'})`); continue }
       const checks = rubric.criteria.filter((_, i) => picked.includes(i + 1)).map(c => c.id)
       found = { score: scoreOfChecks(rubric, max, checks), checks, reason }
+    } else if (mode === 'deductions') {
+      const picked = readDeductions(cells[0], rubric.deductions.length)
+      if (!picked) { problems.push(`${who}: 감점 번호를 읽지 못했습니다 (${cells[0] || '빈칸'})`); continue }
+      const checks = picked === 'zero' ? [] : rubric.deductions.filter((_, i) => picked.includes(i + 1)).map(c => c.id)
+      found = { score: picked === 'zero' ? 0 : scoreOfChecks(rubric, max, checks), checks, reason }
     } else {
       const score = readScore(cells[0])
       const allowed = score !== null && score <= max &&

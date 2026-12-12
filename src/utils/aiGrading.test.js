@@ -100,3 +100,22 @@ describe('AI 답 읽기', () => {
     expect(tokens.size).toBe(1500)
   })
 })
+
+describe('감점 방식 연계', () => {
+  const rubric = normalizeRubric({ mode: 'deductions', deductions: [{ id: 'u', text: '단위 틀림', points: 0.5 }, { id: 'f', text: '식 틀림', points: 2 }] })
+  const D = makeTargets('sec1', rubric, 5)
+
+  it('감점 번호를 묻고, 감점이 없는 답과 0점을 구별하게 한다', () => {
+    const text = buildPrompt([{ label: '1', questionText: 'Q', max: 5, rubric, answers: [{ code: c1, text: '답' }] }])
+    expect(text).toContain('1. 단위 틀림 (-0.5점)')
+    expect(text).toContain('"만점"')
+  })
+
+  it('감점 번호로 점수를 계산하고, 뜻이 애매한 0은 받지 않는다', () => {
+    const r = parseReply(`${c1} | 1, 2 | 단위와 식\n${c2} | 만점 | 좋음\n${c3} | 0점 | 무관`, D)
+    expect(r.suggestions.sec1).toEqual({
+      u1: { score: 2.5, checks: ['u', 'f'], reason: '단위와 식' }, u2: { score: 5, checks: [], reason: '좋음' }, u3: { score: 0, checks: [], reason: '무관' }
+    })
+    expect(parseReply(`${c1} | 0 | ?\n${c2} | -0.5 | ?\n${c3} | 3 | 없는 번호`, D)).toMatchObject({ count: 0, problems: [expect.any(String), expect.any(String), expect.any(String)] })
+  })
+})
