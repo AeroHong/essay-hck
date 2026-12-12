@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../../App.jsx'
 import { getAssignment, getAssignmentClassrooms, saveSectionGrade, subscribeSubmissions } from '../../services/essay.js'
 import { getTemplate } from '../../services/reportTemplates.js'
-import { getTemplateRubrics, resetRubric, saveRubric, subscribeRubrics } from '../../services/rubrics.js'
+import { findSiblingRubrics, getTemplateRubrics, resetRubric, saveRubric, saveTemplateRubric, subscribeRubrics } from '../../services/rubrics.js'
 import { subscribeExperimentResults } from '../../services/experiments.js'
 import { useTeamExperimentResults } from '../../hooks/useTeamExperimentResults.js'
 import AppHeader from '../../components/brand/AppHeader.jsx'
@@ -14,7 +14,7 @@ import AiGradingDialog from '../../components/grading/AiGradingDialog.jsx'
 import { sanitizePassageHtml } from '../../utils/sanitizeHtml.js'
 import { renderMathInElement } from '../../utils/mathExpression.js'
 import { groupMap } from '../../utils/questionTree.js'
-import { extraDeduction, gradableSections, gradeReason, hasRubricItems, isBlankAnswer, isCheckMode, isGradingEnabled, nextGrade, normalizeRubric, RUBRIC_MODES, totalOfScores, validChecks } from '../../utils/grading.js'
+import { extraDeduction, gradableSections, gradeReason, hasRubricItems, isBlankAnswer, isCheckMode, isFilledRubric, isGradingEnabled, nextGrade, normalizeRubric, RUBRIC_MODES, totalOfScores, validChecks } from '../../utils/grading.js'
 import { isAiGradable, loadSuggestions, storeSuggestions } from '../../utils/aiGrading.js'
 import { findUndoIndex, loadGradeHistory, storeGradeHistory } from '../../utils/gradeHistory.js'
 import { readRosterCache } from '../../utils/rosterCache.js'
@@ -77,6 +77,7 @@ export default function GradingPage() {
   const [ownRubrics, setOwnRubrics] = useState({}) // 이 배정에서만 고친 기준 — 있으면 기본 기준 대신 쓴다
   const rubrics = useMemo(() => ({ ...baseRubrics, ...ownRubrics }), [baseRubrics, ownRubrics])
   const [rubricError, setRubricError] = useState(false)
+  const [siblingRubrics, setSiblingRubrics] = useState({}) // 같은 문항 세트를 쓴 다른 배정의 기준 — 이 배정에 없을 때 가져올 수 있다
   const [error, setError] = useState('')
   const [secId, setSecId] = useState('')
   const [subId, setSubId] = useState('')
@@ -118,6 +119,7 @@ export default function GradingPage() {
       setTemplate(t)
       setSecId(gradableSections(t)[0]?.id || '')
       unsubs.push(subscribeSubmissions(assignmentId, setSubmissions, user.uid))
+      findSiblingRubrics(a).then(found => { if (!cancelled) setSiblingRubrics(found) }).catch(err => console.error('다른 배정의 채점 기준 조회 실패:', err))
       unsubs.push(subscribeRubrics(assignmentId, setOwnRubrics, () => setRubricError(true)))
       if (a.experiment) unsubs.push(subscribeExperimentResults(assignmentId, setExperimentResults, user.uid))
     }).catch(err => {
@@ -313,6 +315,36 @@ export default function GradingPage() {
     } catch (err) {
       console.error('채점 기준 되돌리기 실패:', err)
       alert('채점 기준을 되돌리지 못했습니다.')
+    } finally {
+      setSavingRubric(false)
+    }
+  }
+  // 다른 배정에는 있고 이 배정에는 없는 기준을 문항 수만큼 한 번에 가져온다
+  const importable = sections.filter(s => siblingRubrics[s.id] && !isFilledRubric(rubrics[s.id]))
+  async function importSiblingRubrics() {
+    setSavingRubric(true)
+    setEditing(false)
+    try {
+      for (const s of importable) await saveRubric(assignment, s.id, normalizeRubric(siblingRubrics[s.id].rubric))
+    } catch (err) {
+      console.error('채점 기준 가져오기 실패:', err)
+      alert('채점 기준을 가져오지 못했습니다.')
+    } finally {
+      setSavingRubric(false)
+    }
+  }
+  async function shareRubric() {
+    if (!window.confirm('이 기준을 문항 세트에 저장할까요?\n\n같은 문항을 쓰는 다른 배정과 앞으로 만들 배정에도 적용됩니다. 기준을 따로 고친 배정과 이미 매긴 점수는 바뀌지 않습니다.')) return
+    const id = sec.id
+    const shared = normalizeRubric(rubrics[id])
+    setSavingRubric(true)
+    try {
+      await saveTemplateRubric(assignment.templateId, id, shared)
+      setBaseRubrics(prev => ({ ...prev, [id]: shared }))
+      await resetRubric(assignmentId, id)
+    } catch (err) {
+      console.error('문항 세트에 기준 저장 실패:', err)
+      alert('문항 세트에 저장하지 못했습니다.')
     } finally {
       setSavingRubric(false)
     }
@@ -559,9 +591,23 @@ export default function GradingPage() {
                       {Object.entries(RUBRIC_MODES).map(([id, m]) => <option key={id} value={id}>{m.label}</option>)}
                     </select>
                     <p className="text-xs text-gray-400">{RUBRIC_MODES[rubric.mode].help}</p>
-                    {baseRubrics[sec.id] && !editing && (ownRubrics[sec.id] ? (
+                    {!editing && importable.some(s => s.id === sec.id) && (
+                      <div className="space-y-1.5 rounded-lg bg-indigo-50 px-3 py-2 text-xs text-gray-700">
+                        <p>같은 문항을 쓴 <b>{siblingRubrics[sec.id].title}</b> 배정에 채점 기준이 있습니다.</p>
+                        <button onClick={importSiblingRubrics} disabled={savingRubric} className="rounded-lg bg-indigo-600 px-3 py-1.5 font-bold text-white hover:bg-indigo-700 disabled:opacity-40">
+                          {importable.length > 1 ? `기준 없는 ${importable.length}문항 모두 가져오기` : '기준 가져오기'}
+                        </button>
+                      </div>
+                    )}
+                    {!editing && ownRubrics[sec.id] && isFilledRubric(rubric) && (
                       <p className="text-xs text-gray-500">
-                        이 배정에서만 고친 기준입니다.{' '}
+                        이 배정에만 적용되는 기준입니다.
+                        {template.createdBy === user.uid && <button onClick={shareRubric} disabled={savingRubric} className="ml-2 font-medium text-indigo-600 hover:text-indigo-800 disabled:opacity-40">문항 세트에 저장</button>}
+                        {baseRubrics[sec.id] && <button onClick={restoreBaseRubric} disabled={savingRubric} className="ml-2 font-medium text-indigo-600 hover:text-indigo-800 disabled:opacity-40">문항 세트 기준으로 되돌리기</button>}
+                      </p>
+                    )}
+                    {baseRubrics[sec.id] && !editing && (ownRubrics[sec.id] ? !isFilledRubric(rubric) && (
+                      <p className="text-xs text-gray-500">
                         <button onClick={restoreBaseRubric} disabled={savingRubric} className="font-medium text-indigo-600 hover:text-indigo-800">문항 세트 기준으로 되돌리기</button>
                       </p>
                     ) : <p className="text-xs text-gray-500">문항 세트에 적어 둔 기준입니다. 여기서 고치면 이 배정에만 적용됩니다.</p>)}

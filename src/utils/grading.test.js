@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { extraDeduction, finishRubrics, gradeReason, gradeReasons, isBlankAnswer, isGradingEnabled, gradableSections, nextGrade, normalizeRubric, totalOfScores, validChecks } from './grading.js'
+import { extraDeduction, finishRubrics, gradeReason, gradeReasons, isFilledRubric, isBlankAnswer, isGradingEnabled, gradableSections, nextGrade, normalizeRubric, totalOfScores, validChecks } from './grading.js'
 
 describe('채점 사용 여부', () => {
   it('gradingEnabled가 있으면 그 값, 없으면 예전 규칙(서술형 평가-문항만)', () => {
@@ -160,4 +160,12 @@ describe('학생에게 보여 줄 채점 이유', () => {
     expect(Object.keys(out)).toEqual(['s1'])
     expect(JSON.stringify(out)).not.toMatch(/비밀|자릿수/)
   })
+})
+
+it('가져올 만한 기준인지 — 항목이나 모범답안이 있거나 맞음/틀림일 때만', () => {
+  const item = { id: 'u', text: '단위', points: 0.5 }
+  expect([
+    undefined, { mode: 'num' }, { mode: 'deductions', deductions: [] }, { mode: 'criteria', deductions: [item] },
+    { mode: 'deductions', deductions: [item] }, { mode: 'ox' }, { mode: 'num', aiNote: '답' }
+  ].map(isFilledRubric)).toEqual([false, false, false, false, true, true, true])
 })

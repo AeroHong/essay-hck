@@ -4,6 +4,8 @@
 // 문항 세트 문서(reportTemplates)는 학생도 읽을 수 있어서 기준을 거기 두지 않는다(firestore.rules 참고).
 import { deleteDoc, deleteField, doc, getDoc, onSnapshot, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore'
 import { auth, db } from '../firebase.js'
+import { isFilledRubric } from '../utils/grading.js'
+import { listAssignments } from './essay.js'
 
 /**
  * @param {string} assignmentId
@@ -51,6 +53,32 @@ export async function loadRubrics(assignment) {
     : {}
   const own = await getDoc(doc(db, 'essayRubrics', assignment.id))
   return { ...base, ...(own.data()?.sections || {}) }
+}
+
+/**
+ * 같은 문항 세트를 쓴 내 다른 배정에서 채점하며 적은 기준 — 문항마다 가장 최근 배정의 것
+ * @returns {Promise<Object<string, {title:string, rubric:object}>>} 문항 id → 기준과 그 배정 이름
+ */
+export async function findSiblingRubrics(assignment) {
+  const siblings = (await listAssignments(assignment.createdBy))
+    .filter(a => a.templateId === assignment.templateId && a.id !== assignment.id)
+  const snaps = await Promise.all(siblings.map(a => getDoc(doc(db, 'essayRubrics', a.id))))
+  const found = {}
+  siblings.forEach((a, i) => {
+    for (const [id, rubric] of Object.entries(snaps[i].data()?.sections || {})) {
+      if (!found[id] && isFilledRubric(rubric)) found[id] = { title: a.title || '(제목 없음)', rubric }
+    }
+  })
+  return found
+}
+
+/** 문항 하나의 기준을 문항 세트의 기본 기준으로 저장(다른 문항 기준은 그대로) */
+export async function saveTemplateRubric(templateId, sectionId, rubric) {
+  await setDoc(doc(db, 'questionRubrics', templateId), {
+    teacherUid: auth.currentUser?.uid || '',
+    sections: { [sectionId]: rubric },
+    updatedAt: serverTimestamp()
+  }, { merge: true })
 }
 
 /** 문항 세트의 기본 기준 전체를 바꿔 쓴다(지운 문항의 기준은 함께 사라진다) */

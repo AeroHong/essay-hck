@@ -199,3 +199,9 @@ export function gradeReasons(template, rubrics, submission) {
   }
   return out
 }
+
+/** 채점에 쓸 내용이 있는 기준인지 — 고를 항목이나 모범답안이 있거나, 맞음/틀림으로 정해 둔 것 */
+export function isFilledRubric(value) {
+  const rubric = normalizeRubric(value)
+  return Boolean(rubric.aiNote) || rubric.mode === 'ox' || (hasRubricItems(rubric.mode) && rubric[rubric.mode].length > 0)
+}
