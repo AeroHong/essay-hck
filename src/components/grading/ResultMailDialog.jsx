@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { connectGmail, gmailSender, sendGmail } from '../../services/gmail.js'
 import { releaseGrades } from '../../services/gradeRelease.js'
 import { loadRubrics } from '../../services/rubrics.js'
@@ -13,6 +13,21 @@ const linkBtn = 'text-indigo-600 hover:underline disabled:opacity-40'
 const SEND_INTERVAL_MS = 350 // Gmail이 잠깐 사이에 너무 많이 보낸다고 막지 않게
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 const imagesOf = rows => Promise.all(rows.map(async row => ({ cid: markCid(row), url: await markImage(row) })))
+
+/**
+ * 메일 본문 미리보기. 일부 브라우저에서 iframe(srcdoc)이 흰 화면으로만 나와 페이지 안에 직접 그린다.
+ * shadow DOM이라 이 화면의 CSS와 섞이지 않는다. html은 buildResultMail이 만든 것만 넣는다(값은 모두 이스케이프됨).
+ */
+function MailPreview({ html }) {
+  const hostRef = useRef(null)
+  useLayoutEffect(() => {
+    const host = hostRef.current
+    const root = host.shadowRoot || host.attachShadow({ mode: 'open' })
+    root.innerHTML = html
+    root.querySelectorAll('a').forEach(a => { a.target = '_blank'; a.rel = 'noopener' })
+  }, [html])
+  return <div ref={hostRef} role="region" aria-label="메일 미리보기" tabIndex={0} className="h-[480px] w-full overflow-y-auto rounded-xl border border-gray-200 bg-slate-100" />
+}
 
 /**
  * 채점 결과를 학생마다 한 통씩 교사 본인의 Gmail로 보낸다.
@@ -253,7 +268,7 @@ export default function ResultMailDialog({ assignment, template, submissions, na
         <div className="min-w-0">
           <p className="mb-1 truncate text-sm font-bold text-gray-700">미리보기{shown ? ` · ${shown.name}` : ''}</p>
           {shown && previewHtml
-            ? <iframe title="메일 미리보기" sandbox="" srcDoc={previewHtml} className="h-[480px] w-full rounded-xl border border-gray-200" />
+            ? <MailPreview html={previewHtml} />
             : <div className="flex h-[480px] items-center justify-center rounded-xl border border-gray-200 text-sm text-gray-500">{loadError || (shown ? '불러오는 중…' : '보여 줄 메일이 없습니다.')}</div>}
         </div>
       </div>
