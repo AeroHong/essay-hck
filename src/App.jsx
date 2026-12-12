@@ -21,6 +21,7 @@ import DataEntryPage from './pages/student/DataEntryPage.jsx'
 import TemplateList from './pages/admin/templates/TemplateList.jsx'
 import TemplateEditor from './pages/admin/templates/TemplateEditor.jsx'
 import QuestionSetEditor from './pages/admin/templates/QuestionSetEditor.jsx'
+import QuestionSetPrint from './pages/admin/templates/QuestionSetPrint.jsx'
 import HelpPage from './pages/admin/HelpPage.jsx'
 import TeacherRequestCard from './components/TeacherRequestCard.jsx'
 import AccountSwitcher from './components/AccountSwitcher.jsx'
@@ -254,6 +255,7 @@ export default function App() {
           <Route path="/admin/question-sets" element={<RequireTeacherOnly><TemplateList key="question_set" kind="question_set" /></RequireTeacherOnly>} />
           <Route path="/admin/question-sets/new" element={<RequireTeacherOnly><QuestionSetEditor /></RequireTeacherOnly>} />
           <Route path="/admin/question-sets/:templateId/edit" element={<RequireTeacherOnly><QuestionSetEditor /></RequireTeacherOnly>} />
+          <Route path="/admin/question-sets/:templateId/print" element={<RequireTeacherOnly><QuestionSetPrint /></RequireTeacherOnly>} />
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>

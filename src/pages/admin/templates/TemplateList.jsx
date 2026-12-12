@@ -102,6 +102,16 @@ export default function TemplateList({ kind = 'report' }) {
                 >
                   {t.active ? '활성' : '보관'}
                 </button>
+                {kind === 'question_set' && (
+                  <a
+                    href={`${config.basePath}/${t.id}/print`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs text-gray-600 hover:text-gray-800 border border-gray-200 rounded-lg px-3 py-1.5 hover:bg-gray-50 font-medium transition-colors flex-shrink-0"
+                  >
+                    PDF
+                  </a>
+                )}
                 <button
                   onClick={() => navigate(`${config.basePath}/${t.id}/edit`)}
                   className="text-xs text-indigo-600 hover:text-indigo-800 border border-indigo-200 rounded-lg px-3 py-1.5 hover:bg-indigo-50 font-medium transition-colors flex-shrink-0"
