@@ -586,6 +586,11 @@ export async function releaseScores(entries, released) {
   await batch.commit()
 }
 
+/** 결과 메일을 보낸 횟수와 시각 — 같은 학생에게 또 보내지 않게 발송 창에 보여 준다. */
+export async function recordResultMail(subId) {
+  await updateDoc(doc(db, 'essaySubmissions', subId), { 'resultMail.count': increment(1), 'resultMail.lastAt': serverTimestamp() })
+}
+
 /**
  * 배정별 제출물 실시간 구독 (교사 대시보드용)
  * @param {string} assignmentId

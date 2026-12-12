@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ref, onValue } from 'firebase/database'
 import { useAuth } from '../../App.jsx'
@@ -9,6 +9,7 @@ import { releaseGrades } from '../../services/gradeRelease.js'
 import { isAutoSection } from '../../utils/sectionTypes.js'
 import { isGradingEnabled, showsGradeReasons, usesSectionsType } from '../../utils/grading.js'
 import { rtdb } from '../../firebase.js'
+import ResultMailDialog from '../../components/grading/ResultMailDialog.jsx'
 import AiFlagBadge from '../../components/AiFlagBadge.jsx'
 import PresenceBadge from '../../components/PresenceBadge.jsx'
 import { htmlToPlainText } from '../../utils/richText.js'
@@ -96,6 +97,7 @@ export default function AssignmentDashboard() {
   const [fetchingCountFor, setFetchingCountFor] = useState(null) // 지금 조회 중인 courseId
   const [releasingAll, setReleasingAll] = useState(false)
   const [releasingFeedback, setReleasingFeedback] = useState(false)
+  const [mailOpen, setMailOpen] = useState(false)
   const [startingExam, setStartingExam] = useState(false)
   const [syncingFor, setSyncingFor] = useState(null) // 지금 설명을 다시 동기화 중인 courseId
   // 제출자 이메일 ↔ 소속 수업 매칭 — "명단 불러오기"를 눌러야 채워진다(Classroom 로그인
@@ -619,6 +621,9 @@ export default function AssignmentDashboard() {
     return email && roster[email] ? roster[email].courseId : UNMATCHED_FILTER
   }
 
+  // 명단에서 찾은 이름을 먼저 쓴다 — 학생이 적은 이름은 실제와 다를 수 있다
+  const nameForMail = useCallback(sub => roster?.[(sub.rosterEmail || sub.studentEmail || '').toLowerCase()]?.name || sub.studentName || '이름 없음', [roster])
+
   async function handleLink(sub) {
     if (!linkTarget) return
     setLinking(true)
@@ -871,6 +876,14 @@ export default function AssignmentDashboard() {
                 className="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-500 transition-colors hover:bg-gray-50 disabled:opacity-40"
               >
                 전체 비공개
+              </button>
+              <button
+                onClick={() => setMailOpen(true)}
+                disabled={releasingAll || !template}
+                className="rounded-lg border border-indigo-200 px-3 py-1.5 text-xs font-medium text-indigo-600 transition-colors hover:bg-indigo-50 disabled:opacity-40"
+                title="점수와 채점 이유를 학생에게 메일로 보냅니다"
+              >
+                ✉ 결과 메일
               </button>
             </>
           )}
@@ -1565,6 +1578,17 @@ export default function AssignmentDashboard() {
             </div>
           </div>
         </div>
+      )}
+
+      {mailOpen && (
+        <ResultMailDialog
+          assignment={assignment}
+          template={template}
+          submissions={filteredSubmissions}
+          nameOf={nameForMail}
+          teacherEmail={user.email}
+          onClose={() => setMailOpen(false)}
+        />
       )}
     </div>
   )
