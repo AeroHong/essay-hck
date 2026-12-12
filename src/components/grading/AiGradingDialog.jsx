@@ -1,0 +1,269 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { answerToken, buildPrompt, htmlToAiText, parseReply, redactIdentity } from '../../utils/aiGrading.js'
+import { normalizeRubric, RUBRIC_MODES } from '../../utils/grading.js'
+import { groupMap } from '../../utils/questionTree.js'
+
+const boxClass = 'w-full rounded-xl border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300'
+const primaryBtn = 'rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-indigo-700 disabled:opacity-40'
+const secondaryBtn = 'rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-50 disabled:opacity-40'
+const warnClass = 'rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800'
+// 한 번에 보낼 학생 수. 너무 많으면 AI가 뒤쪽을 빠뜨리거나 대충 볼 수 있어 나눠 보낼 수 있게 한다(0 = 전체).
+const PART_SIZES = [0, 30, 15, 10]
+
+function saveBlob(blob, filename) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 10000)
+}
+const fileSafe = name => name.replace(/[/\\?%*:|"<>#]/g, '_').slice(0, 60)
+
+/**
+ * 내 AI로 채점 제안 받기 — 여러 문항의 답안을 문항별로 묶은 파일을 평소 쓰는 AI에 첨부하고, 받은 답을 붙여 넣는다.
+ * AI가 빠뜨린 답안은 제안이 없는 채로 남으므로, 남은 것만 다시 보내면 된다.
+ * @param {{title:string, template:object, sections:Array<object>, rubrics:object, entries:Array<object>, allNames:string[],
+ *   isWaiting:(entry:object, sectionId:string)=>boolean, onSaveNote:(sectionId:string, note:string)=>Promise<boolean>,
+ *   onImport:(suggestions:object)=>void, onClose:()=>void}} props
+ *   entries는 채점 목록에 보이는 학생, isWaiting은 점수도 제안도 아직 없는 답안인지
+ */
+export default function AiGradingDialog({ title, template, sections, rubrics, entries, allNames, isWaiting, onSaveNote, onImport, onClose }) {
+  const dialogRef = useRef(null)
+  const promptRef = useRef(null)
+  const [excluded, setExcluded] = useState(() => new Set())
+  const [onlyWaiting, setOnlyWaiting] = useState(true)
+  const [partSize, setPartSize] = useState(30)
+  const [part, setPart] = useState(0)
+  const [notes, setNotes] = useState(() => Object.fromEntries(sections.map(s => [s.id, normalizeRubric(rubrics[s.id]).aiNote])))
+  const [reply, setReply] = useState('')
+  const [message, setMessage] = useState('')
+  const [result, setResult] = useState(null)
+
+  useEffect(() => { dialogRef.current?.showModal() }, [])
+
+  // 문항 본문과 그림. 같은 그림(하위 문항이 함께 쓰는 공통 자료)은 이름 하나로 한 번만 첨부한다.
+  const { questions, images } = useMemo(() => {
+    const found = new Map()
+    const labelOf = src => {
+      if (!found.has(src)) found.set(src, `문항그림-${found.size + 1}`)
+      return found.get(src)
+    }
+    const groups = groupMap(template)
+    const list = sections.map(section => {
+      const before = { common: htmlToAiText(groups.get(section.groupId)?.promptHtml, labelOf), body: htmlToAiText(section.promptHtml, labelOf) }
+      return {
+        section,
+        label: section.heading || section.groupLabel || '문항',
+        max: Number(section.maxScore),
+        commonText: before.common.text,
+        questionText: [before.body.text, section.guidance].filter(Boolean).join('\n')
+      }
+    })
+    return { questions: list, images: [...found].map(([src, label]) => ({ src, label })) }
+  }, [template, sections])
+
+  const targets = useMemo(() => questions.flatMap(q => entries.map(e => {
+    const token = answerToken(e.sub.id, q.section.id)
+    const { text, hasImage } = htmlToAiText(e.sub.sections?.[q.section.id]?.text)
+    return {
+      entry: e, subId: e.sub.id, sectionId: q.section.id, label: q.label, token, code: `${e.code}-${token}`,
+      rubric: normalizeRubric(rubrics[q.section.id]), max: q.max, hasImage, text: redactIdentity(text, e, allNames)
+    }
+  })), [questions, entries, rubrics, allNames])
+
+  const waiting = targets.filter(t => t.text && isWaiting(t.entry, t.sectionId))
+  const pool = (onlyWaiting ? waiting : targets.filter(t => t.text)).filter(t => !excluded.has(t.sectionId))
+  // 학생 단위로 나눠야 한 학생의 문항들이 같은 파일에 들어간다
+  const students = [...new Set(pool.map(t => t.subId))]
+  const size = partSize || Math.max(1, students.length)
+  const partCount = Math.max(1, Math.ceil(students.length / size))
+  const partIndex = Math.min(part, partCount - 1)
+  const partStudents = new Set(students.slice(partIndex * size, (partIndex + 1) * size))
+  const chosen = pool.filter(t => partStudents.has(t.subId))
+  const asked = questions
+    .map(q => ({ ...q, rubric: normalizeRubric(rubrics[q.section.id]), note: notes[q.section.id] || '', answers: chosen.filter(t => t.sectionId === q.section.id) }))
+    .filter(q => q.answers.length)
+  const prompt = asked.length ? buildPrompt(asked) : ''
+  const usedImages = images.filter(img => prompt.includes(`[그림: ${img.label}]`))
+  const answerImages = chosen.filter(t => t.hasImage).length
+  const emptyCount = targets.filter(t => !t.text).length
+
+  const request = `첨부한 채점요청 파일을 처음부터 끝까지 읽고, 파일에 적힌 지시대로 답안 ${chosen.length}개를 모두 채점해 주세요.${usedImages.length ? ' 함께 첨부한 문항그림도 참고하세요.' : ''}`
+  const toggleSection = id => {
+    setExcluded(prev => { const next = new Set(prev); next.has(id) ? next.delete(id) : next.add(id); return next })
+    setPart(0)
+  }
+  const saveNote = id => {
+    const note = (notes[id] || '').trim()
+    if (note !== normalizeRubric(rubrics[id]).aiNote) onSaveNote(id, note)
+  }
+
+  async function copyText(text, done) {
+    try {
+      await navigator.clipboard.writeText(text)
+      setMessage(done)
+      return true
+    } catch {
+      return false
+    }
+  }
+  async function downloadPrompt() {
+    const suffix = partCount > 1 ? `_${partIndex + 1}` : ''
+    saveBlob(new Blob([prompt], { type: 'text/plain;charset=utf-8' }), `채점요청_${fileSafe(title)}${suffix}.txt`)
+    const copied = await copyText(request, '파일을 받았습니다. AI에 첨부하고, 대화창에서 Ctrl+V를 누르면 부탁하는 말이 들어갑니다.')
+    if (!copied) setMessage('파일을 받았습니다. AI에 첨부하고 "파일에 적힌 지시대로 채점해 줘"라고 보내세요.')
+  }
+  async function copyPrompt() {
+    if (await copyText(prompt, '복사했습니다. AI 대화창에 붙여 넣으세요.')) return
+    promptRef.current?.closest('details')?.setAttribute('open', '')
+    promptRef.current?.select()
+    setMessage('자동 복사가 막혀 내용을 선택해 두었습니다. Ctrl+C를 누르세요.')
+  }
+  async function downloadImages() {
+    let failed = 0
+    for (const img of usedImages) {
+      try {
+        const res = await fetch(img.src)
+        if (!res.ok) throw new Error(String(res.status))
+        const blob = await res.blob()
+        const ext = (blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/\W.*$/, '')
+        saveBlob(blob, `${img.label}.${ext}`)
+        await new Promise(resolve => setTimeout(resolve, 300))
+      } catch (err) {
+        console.error('문항 그림 내려받기 실패:', err)
+        failed += 1
+      }
+    }
+    setMessage(failed ? `그림 ${failed}장을 받지 못했습니다. 문항 화면에서 직접 저장해 주세요.` : '문항 그림을 받았습니다. 답안 파일과 함께 첨부하세요.')
+  }
+
+  function importReply() {
+    const parsed = parseReply(reply, targets)
+    if (parsed.count) {
+      onImport(parsed.suggestions)
+      setPart(0)
+      setMessage('')
+    }
+    const left = waiting.filter(t => !parsed.suggestions[t.sectionId]?.[t.subId])
+    if (parsed.count && !left.length && !parsed.problems.length && !parsed.unknown) {
+      dialogRef.current?.close()
+      return
+    }
+    if (parsed.count) setReply('')
+    setResult(parsed)
+  }
+
+  return (
+    <dialog ref={dialogRef} onClose={onClose} aria-labelledby="ai-grading-title" className="m-auto max-h-[90vh] w-[min(760px,calc(100vw-32px))] overflow-y-auto rounded-2xl border border-gray-200 bg-white p-6 text-gray-800 shadow-xl backdrop:bg-slate-900/50">
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <div>
+          <h2 id="ai-grading-title" className="text-base font-extrabold text-slate-900">내 AI로 채점 제안 받기</h2>
+          <p className="text-xs text-gray-500">결과는 연필 표시로만 들어오고, 선생님이 확정해야 점수가 됩니다.</p>
+        </div>
+        <button type="button" onClick={() => dialogRef.current?.close()} className="px-2 text-gray-400 hover:text-gray-700" aria-label="닫기">✕</button>
+      </div>
+
+      <section className="space-y-3">
+        <h3 className="text-sm font-bold text-gray-700">① 답안 파일을 받아 AI에 첨부하기</h3>
+        <ul className="divide-y divide-gray-100 rounded-xl border border-gray-200">
+          {questions.map(q => {
+            const id = q.section.id
+            const rubric = normalizeRubric(rubrics[id])
+            const count = (onlyWaiting ? waiting : targets.filter(t => t.text)).filter(t => t.sectionId === id).length
+            const vague = rubric.mode === 'num' || (rubric.mode !== 'ox' && !rubric[rubric.mode].length)
+            return (
+              <li key={id} className="grid gap-x-3 gap-y-1.5 px-3 py-2 sm:grid-cols-[200px_1fr] sm:items-center">
+                <label className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+                  <input type="checkbox" checked={!excluded.has(id)} onChange={() => toggleSection(id)} />
+                  <span className="truncate">{q.label}</span>
+                  <span className="whitespace-nowrap text-xs font-normal text-gray-400">{count}명</span>
+                </label>
+                <div>
+                  <input
+                    value={notes[id] || ''}
+                    onChange={e => setNotes(prev => ({ ...prev, [id]: e.target.value }))}
+                    onBlur={() => saveNote(id)}
+                    placeholder="모범답안·추가 안내 (선택, 학생에게 안 보임)"
+                    aria-label={`${q.label} 모범답안·추가 안내`}
+                    className="w-full rounded-lg border border-gray-200 px-2 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-300"
+                  />
+                  {vague && !notes[id]?.trim() && !excluded.has(id) && (
+                    <p className="mt-1 text-xs text-amber-700">채점 기준이 없어 AI가 마음대로 판단할 수 있습니다. 기준이나 모범답안을 적어 주세요.</p>
+                  )}
+                  {!vague && <p className="mt-1 text-xs text-gray-400">채점 방식: {RUBRIC_MODES[rubric.mode].label}</p>}
+                </div>
+              </li>
+            )
+          })}
+        </ul>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-gray-600">
+          <label className="flex items-center gap-1.5">
+            <input type="checkbox" checked={onlyWaiting} onChange={e => { setOnlyWaiting(e.target.checked); setPart(0) }} />
+            점수도 제안도 없는 답안만
+          </label>
+          <label className="flex items-center gap-1.5">
+            한 번에
+            <select value={partSize} onChange={e => { setPartSize(Number(e.target.value)); setPart(0) }} className="rounded-lg border border-gray-200 bg-white px-2 py-1">
+              {PART_SIZES.map(n => <option key={n} value={n}>{n ? `${n}명씩` : '전체'}</option>)}
+            </select>
+          </label>
+          {partCount > 1 && Array.from({ length: partCount }, (_, i) => (
+            <button key={i} type="button" onClick={() => { setPart(i); setMessage('') }} aria-pressed={i === partIndex}
+              className={`rounded-full px-3 py-1 font-semibold ${i === partIndex ? 'bg-indigo-600 text-white' : 'border border-gray-200 bg-white text-gray-600 hover:bg-gray-50'}`}>
+              {i + 1}번째 묶음
+            </button>
+          ))}
+        </div>
+        {chosen.length ? (
+          <>
+            {usedImages.length > 0 && <p className={warnClass}>문항에 그림이 {usedImages.length}장 있습니다. 그림도 받아서 답안 파일과 함께 첨부해 주세요.</p>}
+            {answerImages > 0 && <p className={warnClass}>그림이 든 답안이 {answerImages}개 있습니다. 답안 속 그림은 보내지 않으니 직접 확인해 주세요.</p>}
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={downloadPrompt} className={primaryBtn}>답안 파일 받기 ({partStudents.size}명 · {chosen.length}개)</button>
+              {usedImages.length > 0 && <button type="button" onClick={downloadImages} className={secondaryBtn}>문항 그림 받기 ({usedImages.length}장)</button>}
+              <button type="button" onClick={copyPrompt} className={secondaryBtn}>파일 대신 글로 복사</button>
+            </div>
+            <p role="status" className="text-xs font-medium text-indigo-700">{message}</p>
+            <details className="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2 text-xs text-gray-500">
+              <summary className="cursor-pointer select-none">보낼 내용 미리 보기 ({prompt.length.toLocaleString()}자)</summary>
+              <textarea ref={promptRef} readOnly rows={10} value={prompt} aria-label="AI에 보낼 내용" className={`${boxClass} mt-2 bg-white text-xs leading-relaxed text-gray-600`} />
+            </details>
+          </>
+        ) : <p className="rounded-xl bg-gray-50 px-3 py-4 text-center text-sm text-gray-400">보낼 답안이 없습니다.</p>}
+        <p className="text-xs text-gray-400">
+          이름·학번 대신 번호만 들어가고, 본문에 적힌 이름과 학번도 ○○○로 가립니다. 별명처럼 걸러지지 않는 것도 있으니 보내기 전에 훑어봐 주세요.
+          {emptyCount > 0 && ` 빈 답안 ${emptyCount}개는 뺐습니다.`}
+        </p>
+      </section>
+
+      <section className="mt-5 space-y-2 border-t border-gray-100 pt-5">
+        <h3 className="text-sm font-bold text-gray-700">② AI의 답을 여기에 붙여 넣기</h3>
+        {result && (
+          <div role="alert" className={`space-y-1 ${warnClass}`}>
+            <p className="font-semibold">{result.count ? `제안 ${result.count}개를 가져왔습니다.` : '가져온 제안이 없습니다.'}</p>
+            {result.problems.map(p => <p key={p}>{p}</p>)}
+            {result.unknown > 0 && <p>{result.unknown}줄은 지금 목록에 없는 번호입니다. 다른 평가의 답이거나, 반 고르기로 가려진 학생일 수 있습니다.</p>}
+            {!result.count && !result.problems.length && !result.unknown && <p>학생 번호(예: {targets[0]?.code})가 들어 있는 줄을 찾지 못했습니다.</p>}
+            {result.count > 0 && waiting.length > 0 && (
+              <>
+                <p>아직 제안이 없는 답안이 {waiting.length}개 남았습니다. 위의 ①은 이제 남은 답안만 보냅니다.</p>
+                {questions.map(q => {
+                  const codes = waiting.filter(t => t.sectionId === q.section.id).map(t => t.entry.code)
+                  return codes.length > 0 && <p key={q.section.id}>{q.label}: {codes.slice(0, 12).join(', ')}{codes.length > 12 ? ` 외 ${codes.length - 12}명` : ''}</p>
+                })}
+              </>
+            )}
+          </div>
+        )}
+        <textarea rows={6} value={reply} onChange={e => setReply(e.target.value)} placeholder={`${targets[0]?.code || 'S01-abcdef'} | … | 근거`} aria-label="AI의 답" className={boxClass} />
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={() => dialogRef.current?.close()} className={secondaryBtn}>닫기</button>
+          <button type="button" onClick={importReply} disabled={!reply.trim()} className={primaryBtn}>제안으로 가져오기</button>
+        </div>
+      </section>
+    </dialog>
+  )
+}

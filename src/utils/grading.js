@@ -35,7 +35,8 @@ export function normalizeRubric(raw) {
   return {
     mode: RUBRIC_MODES[raw?.mode] ? raw.mode : 'num',
     criteria: cleanItems(raw?.criteria),
-    levels: cleanItems(raw?.levels)
+    levels: cleanItems(raw?.levels),
+    aiNote: String(raw?.aiNote || '') // AI에게 함께 보낼 모범답안·안내(utils/aiGrading.js)
   }
 }
 
@@ -44,7 +45,7 @@ const round = n => Math.round(n * 100) / 100
 const clampScore = (n, max) => round(Math.max(0, max > 0 ? Math.min(max, n) : n))
 export const sumPoints = items => round((items || []).reduce((sum, it) => sum + (Number(it.points) || 0), 0))
 
-function scoreOfChecks(rubric, max, checks) {
+export function scoreOfChecks(rubric, max, checks) {
   return clampScore(sumPoints(rubric.criteria.filter(c => checks.includes(c.id))), max)
 }
 

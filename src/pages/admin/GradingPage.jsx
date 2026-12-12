@@ -10,10 +10,12 @@ import AppHeader from '../../components/brand/AppHeader.jsx'
 import AnnotatedAnswer from '../../components/feedback/AnnotatedAnswer.jsx'
 import RedMark from '../../components/grading/RedMark.jsx'
 import RubricEditor from '../../components/grading/RubricEditor.jsx'
+import AiGradingDialog from '../../components/grading/AiGradingDialog.jsx'
 import { sanitizePassageHtml } from '../../utils/sanitizeHtml.js'
 import { renderMathInElement } from '../../utils/mathExpression.js'
 import { groupMap } from '../../utils/questionTree.js'
 import { gradableSections, isGradingEnabled, nextGrade, normalizeRubric, RUBRIC_MODES, totalOfScores, validChecks } from '../../utils/grading.js'
+import { isAiGradable, loadSuggestions, storeSuggestions } from '../../utils/aiGrading.js'
 import { readRosterCache } from '../../utils/rosterCache.js'
 import { resolveStudentIdentity, compareStudentIdentity } from '../../utils/studentIdentity.js'
 
@@ -59,7 +61,8 @@ function ScoreInput({ score, max, onCommit, onEnter }) {
 
 /**
  * 문항별 이어 채점 — 한 문항을 고르고 학생을 차례로 넘기며 채점한다. 누르는 즉시 저장한다.
- * 단축키: 0 만점, 1~9 기준, X 0점(같은 키를 다시 누르면 지움), Enter 다음, ← 이전, → 건너뛰기, Z 되돌리기.
+ * 단축키: 0 만점, 1~9 기준, X 0점(같은 키를 다시 누르면 지움), Enter 다음, ← 이전, → 건너뛰기,
+ * A AI 제안대로, Z 되돌리기.
  */
 export default function GradingPage() {
   const { assignmentId } = useParams()
@@ -82,6 +85,8 @@ export default function GradingPage() {
   const [saveError, setSaveError] = useState('')
   const [savingCount, setSavingCount] = useState(0)
   const [drawnKey, setDrawnKey] = useState('') // 방금 채점한 칸만 그려지는 움직임을 준다
+  const [aiOpen, setAiOpen] = useState(false)
+  const [suggestions, setSuggestions] = useState(() => loadSuggestions(assignmentId)) // 문항 → 제출물 → AI 제안
   // 서버 구독보다 먼저 보이는 채점 — 빠르게 이어 눌러도 직전 값 위에 쌓이도록 ref로 들고 있는다
   const localRef = useRef(new Map())
   const undoRef = useRef([])
@@ -128,6 +133,7 @@ export default function GradingPage() {
     }).sort(compareStudentIdentity).map((e, i) => ({ ...e, code: `S${String(i + 1).padStart(2, '0')}` }))
   }, [submissions, assignment, assignmentId])
   const classNames = useMemo(() => [...new Set(entries.map(e => e.className).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko')), [entries])
+  const allNames = useMemo(() => entries.map(e => e.name).filter(Boolean), [entries])
   const draftCount = entries.filter(e => e.sub.status !== 'submitted').length
   const list = entries.filter(e => (includeDrafts || e.sub.status === 'submitted') && (classFilter === 'all' || e.className === classFilter))
 
@@ -143,6 +149,7 @@ export default function GradingPage() {
     const saved = sub.sections?.[sectionId]
     return { score: saved?.score ?? null, checks: saved?.scoreChecks || [] }
   }
+  const suggestionOf = (sub, sectionId) => suggestions[sectionId]?.[sub.id] || null
   const firstUngraded = sectionId => list.find(e => gradeOf(e.sub, sectionId).score == null) || list[0]
 
   // 고른 학생이 목록에 없으면(처음 열 때·필터를 바꿨을 때) 아직 채점하지 않은 첫 학생으로
@@ -153,6 +160,8 @@ export default function GradingPage() {
   const position = list.indexOf(current)
   const grade = current && sec ? gradeOf(current.sub, sec.id) : { score: null, checks: [] }
   const checks = validChecks(rubric, max, grade)
+  const suggestion = current && sec ? suggestionOf(current.sub, sec.id) : null
+  const pending = grade.score == null ? suggestion : null // 아직 확정하지 않은 제안
   const gradedCount = sectionId => list.filter(e => gradeOf(e.sub, sectionId).score != null).length
 
   async function store(entry, sectionId, next) {
@@ -181,6 +190,15 @@ export default function GradingPage() {
   }
   const press = action => { if (current && sec) change(nextGrade(rubric, max, gradeOf(current.sub, sec.id), action)) }
 
+  const acceptSuggestion = () => { if (pending) change({ score: pending.score, checks: pending.checks }) }
+
+  function importSuggestions(found) {
+    const next = { ...suggestions }
+    for (const [id, bySub] of Object.entries(found)) next[id] = { ...next[id], ...bySub }
+    setSuggestions(next)
+    storeSuggestions(assignmentId, next)
+  }
+
   function undo() {
     const last = undoRef.current.pop()
     const entry = last && entries.find(e => e.sub.id === last.subId)
@@ -204,7 +222,7 @@ export default function GradingPage() {
 
   const keyHandler = useRef(null)
   keyHandler.current = e => {
-    if (e.ctrlKey || e.metaKey || e.altKey || !current || !sec) return
+    if (aiOpen || e.ctrlKey || e.metaKey || e.altKey || !current || !sec) return
     if (e.target.closest?.('input, select, textarea, [contenteditable="true"]')) return
     const isArrow = e.code === 'ArrowLeft' || e.code === 'ArrowRight'
     if (e.repeat && !isArrow) return
@@ -212,6 +230,7 @@ export default function GradingPage() {
     const digit = /^(?:Digit|Numpad)(\d)$/.exec(e.code)?.[1]
     if (digit) press(digit === '0' ? 'full' : Number(digit))
     else if (e.code === 'KeyX') press('zero')
+    else if (e.code === 'KeyA') acceptSuggestion()
     else if (e.code === 'KeyZ') undo()
     else if (e.code === 'ArrowLeft') goPrev()
     else if (e.code === 'ArrowRight') goNext()
@@ -227,10 +246,10 @@ export default function GradingPage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  async function storeRubric(patch) {
+  async function storeRubric(patch, sectionId = sec.id) {
     setSavingRubric(true)
     try {
-      await saveRubric(assignment, sec.id, { ...rubric, ...patch })
+      await saveRubric(assignment, sectionId, { ...normalizeRubric(rubrics[sectionId]), ...patch })
       return true
     } catch (err) {
       console.error('채점 기준 저장 실패:', err)
@@ -273,7 +292,9 @@ export default function GradingPage() {
     }]
   }
   const currentKey = current && sec ? gradeKey(current.sub.id, sec.id) : ''
+  const pendingItems = pending?.checks.length ? `충족: ${rubric.criteria.filter(c => pending.checks.includes(c.id)).map(c => c.text).join(', ')}` : ''
   const items = rubric.mode === 'criteria' ? rubric.criteria : rubric.mode === 'levels' ? rubric.levels : []
+  const aiSections = sections.filter(isAiGradable)
   const done = sec ? gradedCount(sec.id) : 0
   const tone = on => (on ? 'border-red-400 bg-red-50 text-red-700' : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50')
   const bigClass = on => `flex items-center justify-center gap-2 rounded-xl border py-2.5 text-sm font-bold transition-colors disabled:opacity-40 ${tone(on)}`
@@ -307,6 +328,16 @@ export default function GradingPage() {
                 미제출 {draftCount}명 포함
               </label>
             )}
+            {sec && current && (
+              <button
+                onClick={() => setAiOpen(true)}
+                disabled={!aiSections.length}
+                title={aiSections.length ? '답안을 파일로 받아 평소 쓰는 AI로 채점 제안을 받습니다' : '글로 답하고 배점이 있는 문항이 없어 쓸 수 없습니다'}
+                className="order-last rounded-lg border border-indigo-200 bg-white px-3 py-1.5 font-semibold text-indigo-600 transition-colors hover:bg-indigo-50 disabled:opacity-40"
+              >
+                ✏️ AI 채점 연계
+              </button>
+            )}
             <label className="flex items-center gap-1.5">
               <input type="checkbox" checked={showNames} onChange={e => { setShowNames(e.target.checked); e.target.blur() }} />
               이름 보기
@@ -330,6 +361,7 @@ export default function GradingPage() {
               <div ref={listRef} className="grid max-h-[65vh] grid-cols-2 gap-1.5 overflow-y-auto p-0.5 lg:grid-cols-1">
                 {list.map(e => {
                   const score = gradeOf(e.sub, sec.id).score
+                  const hint = score == null ? suggestionOf(e.sub, sec.id) : null
                   const active = e === current
                   return (
                     <button
@@ -340,7 +372,7 @@ export default function GradingPage() {
                     >
                       <span className="truncate">{showNames ? `${e.studentNo} ${e.name || '(이름 없음)'}` : e.code}</span>
                       {max > 0
-                        ? <RedMark score={score} max={max} seed={gradeKey(e.sub.id, sec.id)} size={22} />
+                        ? <RedMark score={hint ? hint.score : score} pencil={Boolean(hint)} max={max} seed={gradeKey(e.sub.id, sec.id)} size={22} />
                         : score != null && <b className="text-red-600">{score}</b>}
                     </button>
                   )
@@ -365,8 +397,9 @@ export default function GradingPage() {
               </div>
               <div className="grid min-h-[220px] gap-5 sm:grid-cols-[130px_minmax(0,1fr)]">
                 <div className="relative h-[150px] w-[130px]">
-                  <RedMark key={`${currentKey}${grade.score}`} score={grade.score} max={max} seed={currentKey} size={120} animate={drawnKey === currentKey} />
+                  <RedMark key={`${currentKey}${grade.score}`} score={pending ? pending.score : grade.score} pencil={Boolean(pending)} max={max} seed={currentKey} size={120} animate={drawnKey === currentKey} />
                   {grade.score != null && <span className="red-score absolute bottom-0 right-0 text-5xl leading-none">{grade.score}</span>}
+                  {pending && <span className="red-score red-score--pencil absolute bottom-0 right-0 text-4xl leading-none">{pending.score}<span className="font-sans text-xl">?</span></span>}
                 </div>
                 <AnnotatedAnswer
                   key={currentKey}
@@ -385,6 +418,15 @@ export default function GradingPage() {
             <aside className="space-y-4 lg:sticky lg:top-20">
               <div className={`${cardClass} space-y-2`}>
                 <h2 className="text-sm font-bold text-gray-700">{showNames ? current.name || current.code : current.code} 채점</h2>
+                {suggestion && (pending ? (
+                  <button onClick={acceptSuggestion} className="flex w-full items-start gap-2 rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 px-3 py-2 text-left text-sm text-gray-700 transition-colors hover:bg-gray-100">
+                    <Key>A</Key>
+                    <span className="min-w-0 flex-1"><b>AI 제안</b> {suggestion.reason}{pendingItems && <span className="block text-xs text-gray-500">{pendingItems}</span>}</span>
+                    <span className="whitespace-nowrap font-bold tabular-nums">{suggestion.score}점</span>
+                  </button>
+                ) : (
+                  <p className="rounded-xl bg-gray-50 px-3 py-2 text-xs text-gray-500">AI 제안은 {suggestion.score}점 {suggestion.reason && `· ${suggestion.reason}`}</p>
+                ))}
                 <div className="grid grid-cols-2 gap-2">
                   <button onClick={() => press('full')} disabled={!(max > 0)} aria-pressed={max > 0 && grade.score === max} className={bigClass(max > 0 && grade.score === max)}>○ 만점 <Key>0</Key></button>
                   <button onClick={() => press('zero')} aria-pressed={grade.score === 0} className={bigClass(grade.score === 0)}>／ 0점 <Key>X</Key></button>
@@ -442,12 +484,27 @@ export default function GradingPage() {
                 <span><Key>X</Key></span><span>0점, 한 번 더 누르면 지움</span>
                 <span><Key>Enter</Key></span><span>다음 학생</span>
                 <span><Key>←</Key> <Key>→</Key></span><span>이전 학생 / 건너뛰기</span>
+                <span><Key>A</Key></span><span>AI 제안대로</span>
                 <span><Key>Z</Key></span><span>되돌리기</span>
               </div>
             </aside>
           </div>
         )}
       </main>
+      {aiOpen && (
+        <AiGradingDialog
+          title={assignment.title || '평가'}
+          template={template}
+          sections={aiSections}
+          rubrics={rubrics}
+          entries={list}
+          allNames={allNames}
+          isWaiting={(e, sectionId) => gradeOf(e.sub, sectionId).score == null && !suggestionOf(e.sub, sectionId)}
+          onSaveNote={(sectionId, aiNote) => storeRubric({ aiNote }, sectionId)}
+          onImport={importSuggestions}
+          onClose={() => setAiOpen(false)}
+        />
+      )}
     </div>
   )
 }

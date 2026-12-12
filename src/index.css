@@ -134,3 +134,4 @@ table.et-table td {
 @keyframes red-mark-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 @media (prefers-reduced-motion: reduce) { .red-mark-draw path { animation: none; } }
 .red-score { font-family: 'Nanum Pen Script', cursive; color: #dc2626; transform: rotate(-6deg); }
+.red-score--pencil { color: #64748b; }
