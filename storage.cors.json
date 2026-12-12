@@ -1,0 +1,8 @@
+[
+  {
+    "origin": ["https://essay-hck.web.app", "https://essay-hck.firebaseapp.com"],
+    "method": ["GET"],
+    "responseHeader": ["Content-Type"],
+    "maxAgeSeconds": 3600
+  }
+]

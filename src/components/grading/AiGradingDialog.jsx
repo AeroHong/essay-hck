@@ -40,6 +40,7 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
   const [notes, setNotes] = useState(() => Object.fromEntries(sections.map(s => [s.id, normalizeRubric(rubrics[s.id]).aiNote])))
   const [reply, setReply] = useState('')
   const [message, setMessage] = useState('')
+  const [failedImages, setFailedImages] = useState([])
   const [result, setResult] = useState(null)
 
   useEffect(() => { dialogRef.current?.showModal() }, [])
@@ -123,10 +124,12 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
     setMessage('자동 복사가 막혀 내용을 선택해 두었습니다. Ctrl+C를 누르세요.')
   }
   async function downloadImages() {
-    let failed = 0
+    // 화면에 <img>로 먼저 뜬 응답이 캐시에 남아 있으면 다른 출처 읽기가 막힐 수 있어 새로 받는다.
+    // 저장소(Storage 버킷)의 CORS 설정에 이 사이트 주소가 있어야 읽힌다 — storage.cors.json
+    const failed = []
     for (const img of usedImages) {
       try {
-        const res = await fetch(img.src)
+        const res = await fetch(img.src, { cache: 'reload' })
         if (!res.ok) throw new Error(String(res.status))
         const blob = await res.blob()
         const ext = (blob.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/\W.*$/, '')
@@ -134,10 +137,11 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
         await new Promise(resolve => setTimeout(resolve, 300))
       } catch (err) {
         console.error('문항 그림 내려받기 실패:', err)
-        failed += 1
+        failed.push(img)
       }
     }
-    setMessage(failed ? `그림 ${failed}장을 받지 못했습니다. 문항 화면에서 직접 저장해 주세요.` : '문항 그림을 받았습니다. 답안 파일과 함께 첨부하세요.')
+    setFailedImages(failed)
+    setMessage(failed.length ? `그림 ${failed.length}장을 자동으로 받지 못했습니다. 아래에서 열어 저장해 주세요.` : '문항 그림을 받았습니다. 답안 파일과 함께 첨부하세요.')
   }
 
   function importReply() {
@@ -231,6 +235,12 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
               <button type="button" onClick={copyPrompt} className={secondaryBtn}>파일 대신 글로 복사</button>
             </div>
             <p role="status" className="text-xs font-medium text-indigo-700">{message}</p>
+            {failedImages.length > 0 && (
+              <p className={warnClass}>
+                그림을 열어 마우스 오른쪽 버튼으로 저장하거나 복사해서 AI에 붙여 넣으세요. 어떤 그림인지 이름도 함께 알려 주면 좋습니다.{' '}
+                {failedImages.map(img => <a key={img.label} href={img.src} target="_blank" rel="noopener noreferrer" className="mr-2 font-semibold underline">{img.label}</a>)}
+              </p>
+            )}
             <details className="rounded-lg border border-gray-100 bg-gray-50 px-3 py-2 text-xs text-gray-500">
               <summary className="cursor-pointer select-none">보낼 내용 미리 보기 ({prompt.length.toLocaleString()}자)</summary>
               <textarea ref={promptRef} readOnly rows={10} value={prompt} aria-label="AI에 보낼 내용" className={`${boxClass} mt-2 bg-white text-xs leading-relaxed text-gray-600`} />
