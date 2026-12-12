@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isGradingEnabled, gradableSections, nextGrade, normalizeRubric, totalOfScores, validChecks } from './grading.js'
+import { isBlankAnswer, isGradingEnabled, gradableSections, nextGrade, normalizeRubric, totalOfScores, validChecks } from './grading.js'
 
 describe('채점 사용 여부', () => {
   it('gradingEnabled가 있으면 그 값, 없으면 예전 규칙(서술형 평가-문항만)', () => {
@@ -67,5 +67,18 @@ describe('채점 단축키(nextGrade)', () => {
     expect(totalOfScores([null, undefined])).toBe(null)
     expect(totalOfScores([0, null])).toBe(0)
     expect(totalOfScores([0.1, 0.2, null])).toBe(0.3)
+  })
+})
+
+describe('답 없음', () => {
+  it('빈 껍데기·빈 표는 답 없음, 글·그림·그림 위 표시는 답으로 본다', () => {
+    const sec = { id: 'a' }
+    for (const blank of [undefined, { text: '' }, { text: '<p><br></p>' }, { text: '<p>\u200b&nbsp;</p>' }, { text: '<table><tr><td>제목</td></tr></table>', cellRows: [{ c: ['', ' '] }] }]) {
+      expect(isBlankAnswer(sec, blank)).toBe(true)
+    }
+    for (const filled of [{ text: '<p>0</p>' }, { text: '<img src="x">' }, { text: '', ink: [{ id: '1' }] }, { text: '제목', cellRows: [{ c: ['3'] }] }]) {
+      expect(isBlankAnswer(sec, filled)).toBe(false)
+    }
+    expect(isBlankAnswer({ id: 'a', type: 'experiment' }, undefined)).toBe(false)
   })
 })

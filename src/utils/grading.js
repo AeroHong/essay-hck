@@ -1,3 +1,5 @@
+import { isEmptyHtml } from './sanitizeHtml.js'
+import { sectionHasAnswer } from './sketch.js'
 import { isAutoSection } from './sectionTypes.js'
 
 // 채점 사용 여부 — 예전에는 응답 유형이 '서술형 평가-문항'(essay_calculator)일 때만 채점했다.
@@ -95,4 +97,11 @@ export function nextGrade(rubric, max, grade, action) {
 export function totalOfScores(scores) {
   const given = scores.filter(v => v != null)
   return given.length ? round(given.reduce((sum, v) => sum + Number(v), 0)) : null
+}
+
+/** 학생이 이 문항에 아무것도 답하지 않았는지. 자동으로 채워지는 문항은 학생이 쓰는 칸이 아니라서 세지 않는다. */
+export function isBlankAnswer(section, answer) {
+  if (isAutoSection(section)) return false
+  const html = (answer?.text || '').replace(/[\u200b\ufeff]/g, '')
+  return !sectionHasAnswer(answer, isEmptyHtml(html) ? '' : html)
 }

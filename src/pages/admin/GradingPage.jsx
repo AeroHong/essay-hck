@@ -14,7 +14,7 @@ import AiGradingDialog from '../../components/grading/AiGradingDialog.jsx'
 import { sanitizePassageHtml } from '../../utils/sanitizeHtml.js'
 import { renderMathInElement } from '../../utils/mathExpression.js'
 import { groupMap } from '../../utils/questionTree.js'
-import { gradableSections, isGradingEnabled, nextGrade, normalizeRubric, RUBRIC_MODES, totalOfScores, validChecks } from '../../utils/grading.js'
+import { gradableSections, isBlankAnswer, isGradingEnabled, nextGrade, normalizeRubric, RUBRIC_MODES, totalOfScores, validChecks } from '../../utils/grading.js'
 import { isAiGradable, loadSuggestions, storeSuggestions } from '../../utils/aiGrading.js'
 import { readRosterCache } from '../../utils/rosterCache.js'
 import { resolveStudentIdentity, compareStudentIdentity } from '../../utils/studentIdentity.js'
@@ -135,6 +135,29 @@ export default function GradingPage() {
   const classNames = useMemo(() => [...new Set(entries.map(e => e.className).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko')), [entries])
   const allNames = useMemo(() => entries.map(e => e.name).filter(Boolean), [entries])
   const draftCount = entries.filter(e => e.sub.status !== 'submitted').length
+  // 채점할 답안이 없는 학생(작성 중·미참여)도 빠진 줄 모르고 지나가지 않게 목록 아래에 따로 보여 준다
+  const absent = useMemo(() => {
+    const roster = readRosterCache(assignmentId)?.roster
+    // 대기실 배정은 시작 전이면 아무도 제출물이 없으므로 미참여로 보지 않는다(AssignmentDashboard와 같은 기준)
+    const started = !assignment?.waitingRoomEnabled || assignment.examStartedAt || assignment.makeupEmails?.length
+    if (!roster || !submissions || !started) return []
+    const emailOf = sub => (sub.rosterEmail || sub.studentEmail || '').toLowerCase()
+    const joined = new Set(submissions.map(emailOf))
+    const courseNames = Object.fromEntries(getAssignmentClassrooms(assignment).map(c => [c.courseId, c.courseName || '']))
+    // 반 고르기는 제출물의 반 이름을 쓰므로, 같은 수업 학생들의 반이 하나뿐이면 그 이름으로 맞춘다
+    const classOf = courseId => {
+      const names = new Set(entries.filter(e => roster[emailOf(e.sub)]?.courseId === courseId).map(e => e.className))
+      return names.size === 1 ? [...names][0] : courseNames[courseId] || ''
+    }
+    return Object.entries(roster).filter(([email]) => !joined.has(email))
+      .map(([email, info]) => ({ email, ...resolveStudentIdentity(info.name || email), className: classOf(info.courseId) }))
+      .sort(compareStudentIdentity)
+  }, [submissions, entries, assignment, assignmentId])
+  const inClass = e => classFilter === 'all' || e.className === classFilter
+  const notSubmitted = [
+    ...(includeDrafts ? [] : entries.filter(e => e.sub.status !== 'submitted' && inClass(e)).map(e => ({ key: e.sub.id, label: showNames ? `${e.studentNo} ${e.name || '(이름 없음)'}` : e.code, state: '미제출' }))),
+    ...absent.filter(inClass).map(e => ({ key: e.email, label: `${e.studentNo} ${e.name}`.trim(), state: '미참여' }))
+  ]
   const list = entries.filter(e => (includeDrafts || e.sub.status === 'submitted') && (classFilter === 'all' || e.className === classFilter))
 
   const sections = useMemo(() => gradableSections(template), [template])
@@ -296,6 +319,8 @@ export default function GradingPage() {
   const items = rubric.mode === 'criteria' ? rubric.criteria : rubric.mode === 'levels' ? rubric.levels : []
   const aiSections = sections.filter(isAiGradable)
   const done = sec ? gradedCount(sec.id) : 0
+  const isBlank = e => isBlankAnswer(sec, e.sub.sections?.[sec.id])
+  const blankCount = sec ? list.filter(isBlank).length : 0
   const tone = on => (on ? 'border-red-400 bg-red-50 text-red-700' : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50')
   const bigClass = on => `flex items-center justify-center gap-2 rounded-xl border py-2.5 text-sm font-bold transition-colors disabled:opacity-40 ${tone(on)}`
 
@@ -352,12 +377,12 @@ export default function GradingPage() {
         ) : !current ? (
           <p className="py-16 text-center text-gray-400">채점할 제출물이 없습니다.{draftCount > 0 && !includeDrafts ? ' 아직 제출하지 않은 학생은 위의 미제출 포함을 켜면 보입니다.' : ''}</p>
         ) : (
-          <div className="grid items-start gap-5 lg:grid-cols-[170px_minmax(0,1fr)_300px]">
+          <div className="grid items-start gap-5 lg:grid-cols-[210px_minmax(0,1fr)_300px]">
             <section aria-label="학생" className="lg:sticky lg:top-20">
               <div className="h-1.5 overflow-hidden rounded-full bg-gray-200">
                 <div className="h-full bg-red-500 transition-all" style={{ width: `${(done / list.length) * 100}%` }} />
               </div>
-              <p className="mb-2 mt-1 text-xs text-gray-500">{done === list.length ? '이 문항을 모두 채점했어요' : `${list.length - done}명 남음`}</p>
+              <p className="mb-2 mt-1 text-xs text-gray-500">{done === list.length ? '이 문항을 모두 채점했어요' : `${list.length - done}명 남음`}{blankCount > 0 && ` · 답 없음 ${blankCount}명`}</p>
               <div ref={listRef} className="grid max-h-[65vh] grid-cols-2 gap-1.5 overflow-y-auto p-0.5 lg:grid-cols-1">
                 {list.map(e => {
                   const score = gradeOf(e.sub, sec.id).score
@@ -370,7 +395,8 @@ export default function GradingPage() {
                       aria-current={active}
                       className={`flex h-10 items-center justify-between gap-2 rounded-xl border bg-white px-3 text-sm ${active ? 'border-indigo-600 font-bold text-indigo-700 ring-1 ring-indigo-600' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
                     >
-                      <span className="truncate">{showNames ? `${e.studentNo} ${e.name || '(이름 없음)'}` : e.code}</span>
+                      <span className="mr-auto truncate">{showNames ? `${e.studentNo} ${e.name || '(이름 없음)'}` : e.code}</span>
+                      {isBlank(e) && <span className="shrink-0 rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-medium text-gray-500">답 없음</span>}
                       {max > 0
                         ? <RedMark score={hint ? hint.score : score} pencil={Boolean(hint)} max={max} seed={gradeKey(e.sub.id, sec.id)} size={22} />
                         : score != null && <b className="text-red-600">{score}</b>}
@@ -378,6 +404,19 @@ export default function GradingPage() {
                   )
                 })}
               </div>
+              {notSubmitted.length > 0 && (
+                <details open className="mt-3 text-xs text-gray-500">
+                  <summary className="cursor-pointer select-none">채점할 답안 없음 {notSubmitted.length}명</summary>
+                  <ul className="mt-1.5 max-h-[25vh] space-y-1 overflow-y-auto">
+                    {notSubmitted.map(e => (
+                      <li key={e.key} className="flex items-center justify-between gap-2 rounded-lg border border-dashed border-gray-200 px-3 py-1.5">
+                        <span className="truncate">{e.label}</span>
+                        <span className="shrink-0">{e.state}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
             </section>
 
             <section className={`${cardClass} sm:p-6`}>
@@ -401,13 +440,19 @@ export default function GradingPage() {
                   {grade.score != null && <span className="red-score absolute bottom-0 right-0 text-5xl leading-none">{grade.score}</span>}
                   {pending && <span className="red-score red-score--pencil absolute bottom-0 right-0 text-4xl leading-none">{pending.score}<span className="font-sans text-xl">?</span></span>}
                 </div>
-                <AnnotatedAnswer
-                  key={currentKey}
-                  usesSections
-                  template={answerTemplate}
-                  submission={current.sub}
-                  experimentResult={experimentResults[current.sub.studentUid] || teamResults[current.sub.studentUid]}
-                />
+                <div>
+                  {isBlank(current) && <p className="mb-3 rounded-xl border border-dashed border-gray-300 bg-gray-50 px-4 py-6 text-center text-sm font-semibold text-gray-500">이 문항에 답을 작성하지 않았습니다</p>}
+                  {/* 답이 없어도 문항 위에 남긴 풀이 필기는 보여 준다 */}
+                  {(!isBlank(current) || answer?.promptInk?.items?.length > 0 || answer?.groupInk?.items?.length > 0) && (
+                    <AnnotatedAnswer
+                      key={currentKey}
+                      usesSections
+                      template={answerTemplate}
+                      submission={current.sub}
+                      experimentResult={experimentResults[current.sub.studentUid] || teamResults[current.sub.studentUid]}
+                    />
+                  )}
+                </div>
               </div>
               <div className="mt-5 flex justify-between gap-2">
                 <button onClick={goPrev} disabled={position <= 0} className={secondaryBtn}>← 이전 학생</button>

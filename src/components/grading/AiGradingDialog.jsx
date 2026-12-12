@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { answerToken, buildPrompt, htmlToAiText, parseReply, redactIdentity } from '../../utils/aiGrading.js'
-import { normalizeRubric, RUBRIC_MODES } from '../../utils/grading.js'
+import { isBlankAnswer, normalizeRubric, RUBRIC_MODES } from '../../utils/grading.js'
 import { groupMap } from '../../utils/questionTree.js'
 
 const boxClass = 'w-full rounded-xl border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300'
@@ -67,7 +67,8 @@ export default function AiGradingDialog({ title, template, sections, rubrics, en
 
   const targets = useMemo(() => questions.flatMap(q => entries.map(e => {
     const token = answerToken(e.sub.id, q.section.id)
-    const { text, hasImage } = htmlToAiText(e.sub.sections?.[q.section.id]?.text)
+    const answer = e.sub.sections?.[q.section.id]
+    const { text, hasImage } = htmlToAiText(isBlankAnswer(q.section, answer) ? '' : answer.text)
     return {
       entry: e, subId: e.sub.id, sectionId: q.section.id, label: q.label, token, code: `${e.code}-${token}`,
       rubric: normalizeRubric(rubrics[q.section.id]), max: q.max, hasImage, text: redactIdentity(text, e, allNames)
@@ -89,7 +90,6 @@ export default function AiGradingDialog({ title, template, sections, rubrics, en
   const prompt = asked.length ? buildPrompt(asked) : ''
   const usedImages = images.filter(img => prompt.includes(`[그림: ${img.label}]`))
   const answerImages = chosen.filter(t => t.hasImage).length
-  const emptyCount = targets.filter(t => !t.text).length
 
   const request = `첨부한 채점요청 파일을 처음부터 끝까지 읽고, 파일에 적힌 지시대로 답안 ${chosen.length}개를 모두 채점해 주세요.${usedImages.length ? ' 함께 첨부한 문항그림도 참고하세요.' : ''}`
   const toggleSection = id => {
@@ -173,6 +173,7 @@ export default function AiGradingDialog({ title, template, sections, rubrics, en
             const id = q.section.id
             const rubric = normalizeRubric(rubrics[id])
             const count = (onlyWaiting ? waiting : targets.filter(t => t.text)).filter(t => t.sectionId === id).length
+            const blanks = targets.filter(t => t.sectionId === id && !t.text).map(t => t.entry.code)
             const vague = rubric.mode === 'num' || (rubric.mode !== 'ox' && !rubric[rubric.mode].length)
             return (
               <li key={id} className="grid gap-x-3 gap-y-1.5 px-3 py-2 sm:grid-cols-[200px_1fr] sm:items-center">
@@ -194,6 +195,7 @@ export default function AiGradingDialog({ title, template, sections, rubrics, en
                     <p className="mt-1 text-xs text-amber-700">채점 기준이 없어 AI가 마음대로 판단할 수 있습니다. 기준이나 모범답안을 적어 주세요.</p>
                   )}
                   {!vague && <p className="mt-1 text-xs text-gray-400">채점 방식: {RUBRIC_MODES[rubric.mode].label}</p>}
+                  {blanks.length > 0 && <p className="mt-1 text-xs text-gray-500">답 없음 {blanks.length}명은 보내지 않습니다: {blanks.join(', ')}</p>}
                 </div>
               </li>
             )
@@ -235,7 +237,6 @@ export default function AiGradingDialog({ title, template, sections, rubrics, en
         ) : <p className="rounded-xl bg-gray-50 px-3 py-4 text-center text-sm text-gray-400">보낼 답안이 없습니다.</p>}
         <p className="text-xs text-gray-400">
           이름·학번 대신 번호만 들어가고, 본문에 적힌 이름과 학번도 ○○○로 가립니다. 별명처럼 걸러지지 않는 것도 있으니 보내기 전에 훑어봐 주세요.
-          {emptyCount > 0 && ` 빈 답안 ${emptyCount}개는 뺐습니다.`}
         </p>
       </section>
 
