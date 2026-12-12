@@ -62,7 +62,7 @@ function ScoreInput({ score, max, onCommit, onEnter }) {
 /**
  * 문항별 이어 채점 — 한 문항을 고르고 학생을 차례로 넘기며 채점한다. 누르는 즉시 저장한다.
  * 단축키: 0 만점, 1~9 기준, X 0점(같은 키를 다시 누르면 지움), −/+ 0.5점씩(직접 입력·감점), Enter 다음, ← 이전, → 건너뛰기,
- * A AI 제안대로, Z 되돌리기.
+ * A AI 제안대로, Z 보고 있는 학생의 채점 되돌리기.
  */
 export default function GradingPage() {
   const { assignmentId } = useParams()
@@ -232,13 +232,13 @@ export default function GradingPage() {
     storeSuggestions(assignmentId, next)
   }
 
+  // 되돌리기는 지금 보고 있는 학생·문항의 채점만 — 다른 학생 점수가 모르는 사이에 바뀌지 않게
+  const findUndo = () => undoRef.current.findLastIndex(h => h.subId === current?.sub.id && h.secId === sec?.id)
   function undo() {
-    const last = undoRef.current.pop()
-    const entry = last && entries.find(e => e.sub.id === last.subId)
-    if (!entry) return
-    setSecId(last.secId)
-    if (list.includes(entry)) setSubId(last.subId)
-    store(entry, last.secId, last.grade)
+    const index = findUndo()
+    if (index < 0) return
+    const [last] = undoRef.current.splice(index, 1)
+    store(current, sec.id, last.grade)
   }
 
   function selectSection(id) {
@@ -522,7 +522,7 @@ export default function GradingPage() {
                   <ScoreInput key={`${currentKey}${grade.score}`} score={grade.score} max={max} onCommit={score => change({ score, checks: [] })} onEnter={advance} />
                 )}
                 {!(max > 0) && <p className="rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs text-amber-800">배점이 없는 문항이라 만점과 동그라미 표시를 쓸 수 없습니다. 문항 편집에서 배점을 넣어 주세요.</p>}
-                <button onClick={undo} disabled={!undoRef.current.length} className={`${secondaryBtn} w-full`}>되돌리기 <Key>Z</Key></button>
+                <button onClick={undo} disabled={findUndo() < 0} className={`${secondaryBtn} w-full`}>되돌리기 <Key>Z</Key></button>
               </div>
 
               <div className={`${cardClass} space-y-2`}>
@@ -575,7 +575,7 @@ export default function GradingPage() {
                 <span><Key>Enter</Key></span><span>다음 학생</span>
                 <span><Key>←</Key> <Key>→</Key></span><span>이전 학생 / 건너뛰기</span>
                 <span><Key>A</Key></span><span>AI 제안대로</span>
-                <span><Key>Z</Key></span><span>되돌리기</span>
+                <span><Key>Z</Key></span><span>이 학생 채점 되돌리기</span>
               </div>
             </aside>
           </div>
