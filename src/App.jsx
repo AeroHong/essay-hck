@@ -7,6 +7,7 @@ import { requestTeacherRole, clearStaffManualIdentity } from './services/users.j
 
 import LoginPage from './pages/LoginPage.jsx'
 import EssayWritePage from './pages/student/EssayWritePage.jsx'
+import ResultPage from './pages/student/ResultPage.jsx'
 import EssayAdminHome from './pages/admin/EssayAdminHome.jsx'
 import SuperAdminHome from './pages/admin/SuperAdminHome.jsx'
 import PassageList from './pages/admin/PassageList.jsx'
@@ -235,6 +236,7 @@ export default function App() {
           <Route path="/login" element={<LoginPage />} />
 
           <Route path="/write/:assignmentId" element={<RequireAuth><EssayWritePage /></RequireAuth>} />
+          <Route path="/result/:assignmentId/:uid" element={<RequireAuth><ResultPage /></RequireAuth>} />
           <Route path="/data/:assignmentId" element={<RequireAuth><DataEntryPage /></RequireAuth>} />
 
           <Route path="/admin" element={<RequireAdmin><AdminHome /></RequireAdmin>} />

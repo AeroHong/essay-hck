@@ -62,7 +62,7 @@ export default function ResultMailDialog({ assignment, template, submissions, na
 
   function mailFor(person) {
     const result = linkOnly ? null : resultOf(template, rubrics, person.sub, withReasons)
-    const link = `${window.location.origin}/write/${assignment.id}`
+    const link = `${window.location.origin}/result/${assignment.id}/${person.sub.studentUid}`
     return { rows: result?.rows || [], ...buildResultMail({ title: assignment.title, name: person.name, result, note, link }) }
   }
 
