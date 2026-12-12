@@ -155,6 +155,28 @@ export function totalOfScores(scores) {
   return given.length ? round(given.reduce((sum, v) => sum + Number(v), 0)) : null
 }
 
+// ── 기본점수(assignment.baseScore) ─────────────────────────────────────────
+// 제출한 학생의 총점이 기본점수보다 낮으면 기본점수로 올린다(백지도 같다). 저장된 문항 점수와 totalScore는 그대로 두고
+// 총점을 보여 주는 곳에서만 적용해서, 값을 바꾸거나 없애도 원래 점수가 남는다.
+export const baseScoreOf = assignment => Math.max(0, Number(assignment?.baseScore) || 0)
+export const maxTotal = template => round(gradableSections(template).reduce((sum, s) => sum + (Number(s.maxScore) || 0), 0))
+
+/**
+ * 기본점수까지 반영한 총점. 배점이 있는 문항을 모두 채점한 제출물에만 적용한다 — 채점 도중의 낮은 합계를 올리지 않게.
+ * @param {number|null} [raw] 문항 점수 합. 없으면 제출물에서 계산한다
+ * @returns {{total:number|null, raw:number|null, raised:boolean, complete:boolean}}
+ */
+export function finalTotal(assignment, template, submission, raw) {
+  const sections = gradableSections(template)
+  const scoreOf = s => submission?.sections?.[s.id]?.score
+  const sum = raw === undefined ? totalOfScores(sections.map(scoreOf)) : raw
+  const scored = sections.filter(s => Number(s.maxScore) > 0)
+  const complete = scored.length > 0 && scored.every(s => scoreOf(s) != null)
+  const base = Math.min(baseScoreOf(assignment), maxTotal(template))
+  const raised = submission?.status === 'submitted' && complete && sum != null && sum < base
+  return { total: raised ? base : sum, raw: sum, raised, complete }
+}
+
 /** 학생이 이 문항에 아무것도 답하지 않았는지. 자동으로 채워지는 문항은 학생이 쓰는 칸이 아니라서 세지 않는다. */
 export function isBlankAnswer(section, answer) {
   if (isAutoSection(section)) return false

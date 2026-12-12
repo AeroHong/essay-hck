@@ -6,7 +6,7 @@ import { getTemplate } from '../../services/reportTemplates.js'
 import { loadRubrics } from '../../services/rubrics.js'
 import { subscribeExperimentResult } from '../../services/experiments.js'
 import { subscribeFeedback } from '../../services/feedback.js'
-import { gradableSections, gradeReasons, isGradingEnabled, showsGradeReasons, totalOfScores } from '../../utils/grading.js'
+import { finalTotal, gradableSections, gradeReasons, isGradingEnabled, showsGradeReasons, totalOfScores } from '../../utils/grading.js'
 import { renderMathInElement } from '../../utils/mathExpression.js'
 import AccountSwitcher from '../../components/AccountSwitcher.jsx'
 import AnnotatedAnswer from '../../components/feedback/AnnotatedAnswer.jsx'
@@ -100,7 +100,7 @@ export default function ResultPage() {
 
   const { assignment, template, submission } = data
   const scored = gradableSections(template).filter(s => Number(s.maxScore) > 0)
-  const total = totalOfScores(scored.map(s => submission.sections?.[s.id]?.score))
+  const { total, raw, raised } = finalTotal(assignment, template, submission, totalOfScores(scored.map(s => submission.sections?.[s.id]?.score)))
   const totalMax = totalOfScores(scored.map(s => Number(s.maxScore)))
   const isPreview = uid !== user.uid
 
@@ -116,7 +116,10 @@ export default function ResultPage() {
       <main className="mx-auto max-w-4xl space-y-4 px-4 py-6">
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white px-6 py-4">
           <p className="text-sm text-gray-700"><b className="text-base text-gray-900">{submission.studentName || '이름 없음'}</b> 학생의 채점 결과</p>
-          <p className="text-sm text-gray-600">총점 <b className="text-3xl text-red-600 tabular-nums">{total ?? '—'}</b> / {totalMax}점</p>
+          <div className="text-right text-sm text-gray-600">
+            <p>총점 <b className="text-3xl text-red-600 tabular-nums">{total ?? '—'}</b> / {totalMax}점</p>
+            {raised && <p className="text-xs text-gray-500">문항 점수 합 {raw}점, 기본점수 {total}점 적용</p>}
+          </div>
         </section>
         {notes.length > 0 && (
           <div className="flex gap-2">

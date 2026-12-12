@@ -1,7 +1,7 @@
 // 채점 결과 메일의 내용 — 누구에게 보낼 수 있는지, 본문(HTML·글자), Gmail API에 넘길 원문(MIME).
 // 메일 프로그램은 <style>·flex·SVG를 지원하지 않는 곳이 많아 표와 인라인 스타일만 쓰고,
 // 빨간 색연필 표시는 PNG로 바꿔 메일 안에 담는다(cid). 스마트 교무실의 메일 틀을 참고했다.
-import { gradableSections, gradeReasons, isBlankAnswer, totalOfScores } from './grading.js'
+import { finalTotal, gradableSections, gradeReasons, isBlankAnswer, totalOfScores } from './grading.js'
 import { markKind, MARK_LABEL } from './redMark.js'
 
 /** 메일에 점수가 나오는 문항 — 배점이 있는 문항 */
@@ -20,8 +20,8 @@ export function mailBlockReason(template, submission) {
   return isMailAddress(submission.studentEmail) ? '' : '이메일 없음'
 }
 
-/** 학생 한 명의 결과. withReasons면 학생 화면과 같은 채점 이유를 붙인다. */
-export function resultOf(template, rubrics, submission, withReasons) {
+/** 학생 한 명의 결과. withReasons면 학생 화면과 같은 채점 이유를 붙인다. 기본점수가 있으면 총점에 반영한다. */
+export function resultOf(template, rubrics, submission, withReasons, assignment) {
   const reasons = withReasons ? gradeReasons(template, rubrics, submission) : {}
   const rows = mailSections(template).map(sec => {
     const answer = submission.sections?.[sec.id]
@@ -36,7 +36,8 @@ export function resultOf(template, rubrics, submission, withReasons) {
       reason: reasons[sec.id] || null
     }
   })
-  return { rows, total: totalOfScores(rows.map(r => r.score)), totalMax: totalOfScores(rows.map(r => r.max)) }
+  const { total, raw, raised } = finalTotal(assignment, template, submission, totalOfScores(rows.map(r => r.score)))
+  return { rows, total, baseNote: raised ? `문항 점수 합 ${raw}점, 기본점수 ${total}점 적용` : '', totalMax: totalOfScores(rows.map(r => r.max)) }
 }
 
 export const markCid = row => `mark-${row.kind}-${row.id}@essay`
@@ -84,7 +85,7 @@ export function buildResultMail({ title, name, result, note, link }) {
 <tr><td style="background:#2f4a66;border-radius:10px 10px 0 0;padding:20px 28px;color:#ffffff;font-size:18px;font-weight:700;">${escapeHtml(title)}</td></tr>
 <tr><td style="padding:24px 28px;font-size:15px;color:#1f2937;">
 <p style="margin:0 0 18px;"><strong>${escapeHtml(name)}</strong> 학생, ${greeting}</p>
-${result ? `<${TABLE} style="background:#f8fafc;border-radius:8px;margin-bottom:18px;"><tr><td style="padding:14px 18px;font-size:14px;color:#475569;">총점</td><td align="right" style="padding:14px 18px;font-size:15px;color:#475569;"><strong style="font-size:26px;color:#dc2626;">${result.total}</strong> / ${result.totalMax}점</td></tr></table>` : ''}
+${result ? `<${TABLE} style="background:#f8fafc;border-radius:8px;margin-bottom:18px;"><tr><td style="padding:14px 18px;font-size:14px;color:#475569;">총점${result.baseNote ? `<div style="font-size:12px;color:#64748b;">${result.baseNote}</div>` : ''}</td><td align="right" style="padding:14px 18px;font-size:15px;color:#475569;"><strong style="font-size:26px;color:#dc2626;">${result.total}</strong> / ${result.totalMax}점</td></tr></table>` : ''}
 ${memo ? `<div style="background:#fffbeb;border-radius:8px;padding:12px 18px;margin-bottom:18px;font-size:14px;color:#374151;">${escapeHtml(memo).replace(/\r?\n/g, '<br>')}</div>` : ''}
 ${result ? `<${TABLE}>${result.rows.map(rowHtml).join('')}</table>` : ''}
 <p style="margin:22px 0 6px;text-align:center;"><a href="${escapeHtml(link)}" style="display:inline-block;background:#2f4a66;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:11px 22px;border-radius:8px;">내 답안에서 확인하기</a></p>
@@ -98,7 +99,7 @@ ${result ? `<${TABLE}>${result.rows.map(rowHtml).join('')}</table>` : ''}
   }
   const text = [
     title, '', `${name} 학생, ${greeting}`,
-    ...(result ? ['', `총점 ${result.total} / ${result.totalMax}점`] : []),
+    ...(result ? ['', `총점 ${result.total} / ${result.totalMax}점${result.baseNote ? ` (${result.baseNote})` : ''}`] : []),
     ...(memo ? ['', memo] : []),
     ...(result ? ['', ...result.rows.flatMap(rowText)] : []),
     '', `내 답안에서 확인하기: ${link}`, '', footer

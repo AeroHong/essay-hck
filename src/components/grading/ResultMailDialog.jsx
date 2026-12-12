@@ -76,7 +76,7 @@ export default function ResultMailDialog({ assignment, template, submissions, na
   }, [sending])
 
   function mailFor(person) {
-    const result = linkOnly ? null : resultOf(template, rubrics, person.sub, withReasons)
+    const result = linkOnly ? null : resultOf(template, rubrics, person.sub, withReasons, assignment)
     const link = `${window.location.origin}/result/${assignment.id}/${person.sub.studentUid}`
     return { rows: result?.rows || [], ...buildResultMail({ title: assignment.title, name: person.name, result, note, link }) }
   }
@@ -94,7 +94,7 @@ export default function ResultMailDialog({ assignment, template, submissions, na
         if (!stale) setLoadError('미리보기를 만들지 못했습니다.')
       })
     return () => { stale = true }
-  }, [rubrics, shown?.sub, shown?.name, linkOnly, note, withReasons])
+  }, [rubrics, shown?.sub, shown?.name, linkOnly, note, withReasons, assignment.baseScore])
 
   async function send(person, to) {
     const mail = mailFor(person)

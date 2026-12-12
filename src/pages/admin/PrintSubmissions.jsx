@@ -9,7 +9,7 @@ import SectionsBody, { AnswerHtml } from '../../components/grading/SectionsBody.
 import { sanitizePassageHtml } from '../../utils/sanitizeHtml.js'
 import { linkifyText } from '../../utils/linkifyText.js'
 import { renderMathInElement } from '../../utils/mathExpression.js'
-import { isGradingEnabled } from '../../utils/grading.js'
+import { finalTotal, isGradingEnabled } from '../../utils/grading.js'
 import { readRosterCache } from '../../utils/rosterCache.js'
 import { resolveStudentIdentity, compareStudentIdentity } from '../../utils/studentIdentity.js'
 
@@ -300,7 +300,7 @@ function PrintSheet({ entry, pageName, assignment, template, usesSections, inclu
                     <>
                       <span className="border-l border-gray-400 bg-gray-100 px-2 py-1 font-semibold text-gray-600">점수</span>
                       <span className="min-w-[3.5rem] px-2 py-1 font-bold tabular-nums text-gray-900">
-                        {sub.totalScore != null ? `${sub.totalScore}${totalMax > 0 ? ` / ${totalMax}` : ''}` : ''}
+                        {sub.totalScore != null ? `${finalTotal(assignment, template, sub, sub.totalScore).total}${totalMax > 0 ? ` / ${totalMax}` : ''}` : ''}
                       </span>
                     </>
                   )}

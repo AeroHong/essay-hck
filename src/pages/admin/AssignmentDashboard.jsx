@@ -7,8 +7,9 @@ import { releaseFeedbackForAssignment } from '../../services/feedback.js'
 import { getTemplate } from '../../services/reportTemplates.js'
 import { releaseGrades } from '../../services/gradeRelease.js'
 import { isAutoSection } from '../../utils/sectionTypes.js'
-import { isGradingEnabled, showsGradeReasons, usesSectionsType } from '../../utils/grading.js'
+import { finalTotal, isGradingEnabled, showsGradeReasons, usesSectionsType } from '../../utils/grading.js'
 import { rtdb } from '../../firebase.js'
+import BaseScoreBar from '../../components/grading/BaseScoreBar.jsx'
 import ResultMailDialog from '../../components/grading/ResultMailDialog.jsx'
 import AiFlagBadge from '../../components/AiFlagBadge.jsx'
 import PresenceBadge from '../../components/PresenceBadge.jsx'
@@ -257,6 +258,29 @@ export default function AssignmentDashboard() {
       alert('처리 중 오류가 발생했습니다.')
     } finally {
       setReleasingAll(false)
+    }
+  }
+
+  // 기본점수 — 총점을 보여 주는 곳에서 바로 반영되므로 배정에 값만 저장한다. 저장했으면 true
+  async function handleBaseScore(value) {
+    const released = submissions.filter(s => s.scoreReleased).length
+    const mailed = submissions.filter(s => s.resultMail?.count).length
+    if (released || mailed) {
+      const lines = [
+        `기본점수를 ${value == null ? '없앨까요' : `${value}점으로 정할까요`}?`,
+        released && `이미 점수를 공개한 ${released}명의 화면에도 바로 반영됩니다.`,
+        mailed && `이미 메일을 보낸 ${mailed}명의 메일 속 점수는 바뀌지 않습니다. 점수가 달라지는 학생에게는 다시 보내 주세요.`
+      ]
+      if (!window.confirm(lines.filter(Boolean).join('\n\n'))) return false
+    }
+    try {
+      await updateAssignment(assignmentId, { baseScore: value })
+      setAssignment(a => ({ ...a, baseScore: value }))
+      return true
+    } catch (err) {
+      console.error('기본점수 저장 실패:', err)
+      alert('기본점수를 저장하지 못했습니다.')
+      return false
     }
   }
 
@@ -1175,6 +1199,10 @@ export default function AssignmentDashboard() {
           </div>
         )}
 
+        {isGradable && template && submissions.length > 0 && (
+          <BaseScoreBar assignment={assignment} template={template} submissions={submissions} onSave={handleBaseScore} />
+        )}
+
         {(hasMultipleClassrooms || (roster && absenceMeaningful)) && (
           <div className="mb-4 flex flex-wrap gap-1.5">
             {[
@@ -1288,6 +1316,7 @@ export default function AssignmentDashboard() {
                 {filteredSubmissions.map(sub => {
                   const { pastedCharTotal } = pastedInfo(sub)
                   const pasteRatio = sub.charCount > 0 ? Math.round((pastedCharTotal / sub.charCount) * 100) : 0
+                  const final = finalTotal(assignment, template, sub, sub.totalScore ?? null)
                   const completion = usesSections ? sectionCompletion(sub) : null
                   const subCourseId = hasMultipleClassrooms ? courseIdForSubmission(sub) : null
                   const subCourseName = subCourseId && subCourseId !== UNMATCHED_FILTER
@@ -1410,7 +1439,8 @@ export default function AssignmentDashboard() {
                         <td className="px-4 py-3 text-xs">
                           {sub.totalScore != null ? (
                             <span className="font-medium text-gray-700">
-                              {sub.totalScore}{totalMaxScore > 0 ? ` / ${totalMaxScore}` : ''}
+                              {final.total}{totalMaxScore > 0 ? ` / ${totalMaxScore}` : ''}
+                              {final.raised && <span className="ml-1 font-normal text-gray-500" title="문항 점수 합이 기본점수보다 낮아 올린 학생">(합 {final.raw})</span>}
                               {sub.scoreReleased && <span className="ml-1 text-green-600" title="학생에게 공개됨">🔓</span>}
                             </span>
                           ) : (

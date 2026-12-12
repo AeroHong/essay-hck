@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { extraDeduction, finishRubrics, gradeReason, gradeReasons, isFilledRubric, isBlankAnswer, isGradingEnabled, gradableSections, nextGrade, normalizeRubric, totalOfScores, validChecks } from './grading.js'
+import { extraDeduction, finalTotal, finishRubrics, gradeReason, gradeReasons, isFilledRubric, isBlankAnswer, isGradingEnabled, gradableSections, nextGrade, normalizeRubric, totalOfScores, validChecks } from './grading.js'
 
 describe('채점 사용 여부', () => {
   it('gradingEnabled가 있으면 그 값, 없으면 예전 규칙(서술형 평가-문항만)', () => {
@@ -160,6 +160,23 @@ describe('학생에게 보여 줄 채점 이유', () => {
     expect(Object.keys(out)).toEqual(['s1'])
     expect(JSON.stringify(out)).not.toMatch(/비밀|자릿수/)
   })
+})
+
+it('기본점수 — 모두 채점한 제출물의 총점이 낮을 때만 올린다', () => {
+  const template = { sections: [{ id: 'a', maxScore: 5 }, { id: 'b', maxScore: 5 }, { id: 'c' }] }
+  const total = (a, b, status = 'submitted', baseScore = 4) => {
+    const r = finalTotal({ baseScore }, template, { status, sections: { a: { score: a }, b: { score: b } } })
+    return [r.total, r.raised]
+  }
+  expect(total(0, 0)).toEqual([4, true])
+  expect(total(2, 0)).toEqual([4, true])
+  expect(total(4, 0)).toEqual([4, false])
+  expect(total(3, 3)).toEqual([6, false])
+  expect(total(0, null)).toEqual([0, false])
+  expect(total(null, null)).toEqual([null, false])
+  expect(total(0, 0, 'draft')).toEqual([0, false])
+  expect(total(0, 0, 'submitted', null)).toEqual([0, false])
+  expect(total(0, 0, 'submitted', 99)).toEqual([10, true])
 })
 
 it('가져올 만한 기준인지 — 항목이나 모범답안이 있거나 맞음/틀림일 때만', () => {

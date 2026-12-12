@@ -35,6 +35,14 @@ describe('결과 메일', () => {
     expect(resultOf(template, rubrics, sub, false).rows[0].reason).toBeNull()
   })
 
+  it('기본점수로 올린 총점과 원래 합계를 함께 적는다', () => {
+    const low = { ...sub, sections: { s1: { text: '답', score: 1 }, s2: { text: '', score: 0 } } }
+    const mailOf = assignment => buildResultMail({ title: '평가', name: '홍길동', result: resultOf(template, rubrics, low, false, assignment), note: '', link: 'x' })
+    expect(mailOf({ baseScore: 3 }).text).toContain('총점 3 / 8점 (문항 점수 합 1점, 기본점수 3점 적용)')
+    expect(mailOf({ baseScore: 3 }).html).toContain('기본점수 3점 적용')
+    expect(mailOf({}).text).toContain('총점 1 / 8점\n')
+  })
+
   it('링크만 보내면 점수가 들어가지 않는다', () => {
     const mail = buildResultMail({ title: '평가', name: '홍길동', result: null, note: '', link: 'https://x.kr/write/a' })
     expect(mail.html + mail.text).not.toMatch(/총점|cid:|문항 1/)

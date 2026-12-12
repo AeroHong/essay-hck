@@ -33,7 +33,7 @@ import { useMyDataPlacement } from '../../hooks/useMyDataPlacement.js'
 import { subscribeExperimentResult, buildExperimentUrl, EXPERIMENT_MODES, EXPERIMENT_TOOLS, experimentTool } from '../../services/experiments.js'
 import { sectionHasAnswer } from '../../utils/sketch.js'
 import { isAutoSection } from '../../utils/sectionTypes.js'
-import { isGradingEnabled } from '../../utils/grading.js'
+import { finalTotal, isGradingEnabled } from '../../utils/grading.js'
 import { LogoMark } from '../../components/brand/Logo.jsx'
 import AccountSwitcher, { useSwitchAccount } from '../../components/AccountSwitcher.jsx'
 
@@ -665,7 +665,7 @@ export default function EssayWritePage() {
           )}
           {showScores && (
             <span className="text-xs bg-indigo-100 text-indigo-700 rounded-full px-3 py-1 font-medium">
-              총점 {submission.totalScore ?? 0}{totalMaxScore > 0 ? ` / ${totalMaxScore}` : ''}
+              총점 {finalTotal(assignment, template, submission, submission.totalScore ?? 0).total}{totalMaxScore > 0 ? ` / ${totalMaxScore}` : ''}
             </span>
           )}
         </div>

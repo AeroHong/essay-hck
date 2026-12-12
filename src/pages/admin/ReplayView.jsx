@@ -16,7 +16,7 @@ import SketchCanvas, { PromptInk } from '../../components/sketch/SketchCanvas.js
 import { PROMPT_BOX_CLASS, GROUP_BOX_CLASS } from '../../components/sketch/promptBoxes.js'
 import { inkLayerKey } from '../../utils/inkLog.js'
 import { groupMap } from '../../utils/questionTree.js'
-import { isGradingEnabled, gradableSections } from '../../utils/grading.js'
+import { finalTotal, isGradingEnabled, gradableSections } from '../../utils/grading.js'
 import { sanitizePassageHtml } from '../../utils/sanitizeHtml.js'
 
 // 노트가 없을 때도 같은 배열을 넘겨야 AnnotatedAnswer가 매 렌더마다 형광펜을 다시 씌우지 않는다.
@@ -48,6 +48,11 @@ function GradingPanel({ assignment, template, submission, onSaved }) {
 
   const totalEntered = Object.values(scores).reduce((sum, v) => sum + (v === '' ? 0 : Number(v) || 0), 0)
   const totalMax = sections.reduce((sum, s) => sum + (s.maxScore || 0), 0)
+
+  const final = finalTotal(assignment, template, {
+    status: submission.status,
+    sections: Object.fromEntries(Object.entries(scores).map(([id, v]) => [id, { score: v === '' ? null : Number(v) }]))
+  }, totalEntered)
 
   async function handleSave() {
     setSaving(true)
@@ -110,7 +115,7 @@ function GradingPanel({ assignment, template, submission, onSaved }) {
         ))}
       </div>
       <div className="mt-4 flex items-center justify-between border-t border-gray-100 pt-3">
-        <p className="text-sm font-bold text-gray-800">총점 {totalEntered}{totalMax > 0 ? ` / ${totalMax}` : ''}</p>
+        <p className="text-sm font-bold text-gray-800">총점 {final.total}{totalMax > 0 ? ` / ${totalMax}` : ''}{final.raised && <span className="ml-1 text-xs font-normal text-gray-500">(합 {final.raw}점, 기본점수 적용)</span>}</p>
         <div className="flex gap-2">
           <button onClick={handleSave} disabled={saving} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-40">
             {saving ? '저장 중...' : '점수 저장'}
