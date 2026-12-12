@@ -1,4 +1,5 @@
 import React, { useRef } from 'react'
+import RedMark from '../../components/grading/RedMark.jsx'
 import EssayEditor from '../../components/EssayEditor.jsx'
 import { htmlToPlainText } from '../../utils/richText.js'
 import { linkifyText } from '../../utils/linkifyText.js'
@@ -128,11 +129,12 @@ export default function StructuredReportEditor({ template, sections, onChange, d
               <div id={`section-${sec.id}`} className={`scroll-mt-24 ${group ? 'border-l-2 border-indigo-100 pl-3' : ''}`}>
                 {sec.heading && (
                   <label className="mb-1 flex items-center gap-2 text-sm font-bold text-gray-800">
+                    {scores?.[sec.id] && <RedMark score={scores[sec.id].score} max={scores[sec.id].maxScore} seed={sec.id} size={64} animate />}
                     {sec.heading}
                     {sec.required && <span className="text-red-500 ml-0.5">*</span>}
                     {scores?.[sec.id] && (
                       <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-xs font-medium text-indigo-600">
-                        {scores[sec.id].score ?? 0}{scores[sec.id].maxScore != null ? ` / ${scores[sec.id].maxScore}` : ''}점
+                        {scores[sec.id].score == null ? '채점 전' : `${scores[sec.id].score}${scores[sec.id].maxScore != null ? ` / ${scores[sec.id].maxScore}` : ''}점`}
                       </span>
                     )}
                   </label>

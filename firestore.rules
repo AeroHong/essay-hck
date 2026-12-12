@@ -101,6 +101,21 @@ service cloud.firestore {
         (isAdmin() || (isTeacher() && resource.data.teacherUid == request.auth.uid));
     }
 
+    // 채점 기준(services/rubrics.js) — 문서 ID는 배정 ID. 문항 세트(reportTemplates)는 학생도 읽을 수 있어
+    // 거기 두면 기준(=모범답안)이 새어 나간다. 그래서 따로 두고 그 배정을 만든 교사만 읽고 쓴다.
+    match /essayRubrics/{id} {
+      allow get: if request.auth != null && (isAdmin() ||
+        (isTeacher() && (resource == null || resource.data.teacherUid == request.auth.uid)));
+      allow create: if request.auth != null && isTeacher() &&
+        request.resource.data.teacherUid == request.auth.uid &&
+        get(/databases/$(database)/documents/essayAssignments/$(id)).data.createdBy == request.auth.uid;
+      allow update: if request.auth != null && isTeacher() &&
+        resource.data.teacherUid == request.auth.uid &&
+        request.resource.data.teacherUid == request.auth.uid;
+      allow delete: if request.auth != null &&
+        (isAdmin() || (isTeacher() && resource.data.teacherUid == request.auth.uid));
+    }
+
     // 구조화된 응답 템플릿(탐구보고서 등) — 지문과 똑같은 소유권 패턴
     match /reportTemplates/{id} {
       allow read: if request.auth != null;

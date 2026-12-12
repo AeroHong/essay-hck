@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isGradingEnabled, gradableSections } from './grading.js'
+import { isGradingEnabled, gradableSections, nextGrade, normalizeRubric, totalOfScores, validChecks } from './grading.js'
 
 describe('채점 사용 여부', () => {
   it('gradingEnabled가 있으면 그 값, 없으면 예전 규칙(서술형 평가-문항만)', () => {
@@ -19,5 +19,53 @@ describe('채점 사용 여부', () => {
       { id: 'a', type: 'text' }, { id: 'd', type: 'dataset' }, { id: 'e', type: 'experiment', maxScore: 5 }
     ] }
     expect(gradableSections(t).map(s => s.id)).toEqual(['a', 'e'])
+  })
+})
+
+describe('채점 단축키(nextGrade)', () => {
+  const none = { score: null, checks: [] }
+  const criteria = normalizeRubric({ mode: 'criteria', criteria: [{ id: 'a', text: '식', points: 0.1 }, { id: 'b', text: '값', points: 0.2 }] })
+  const levels = normalizeRubric({ mode: 'levels', levels: [{ id: 'x', text: '완벽', points: 5 }, { id: 'y', text: '일부', points: 2 }] })
+  const num = normalizeRubric(undefined)
+
+  it('만점·0점은 한 번 더 누르면 지운다', () => {
+    const full = nextGrade(num, 3, none, 'full')
+    expect(full).toEqual({ score: 3, checks: [] })
+    expect(nextGrade(num, 3, full, 'full')).toEqual(none)
+    const zero = nextGrade(num, 3, none, 'zero')
+    expect(zero.score).toBe(0)
+    expect(nextGrade(num, 3, zero, 'zero')).toEqual(none)
+    expect(nextGrade(num, 0, none, 'full')).toBe(null)
+  })
+
+  it('기준별 체크는 더하고, 마지막 체크를 빼면 0점이 아니라 미채점', () => {
+    const one = nextGrade(criteria, 0.3, none, 1)
+    expect(one).toEqual({ score: 0.1, checks: ['a'] })
+    const two = nextGrade(criteria, 0.3, one, 2)
+    expect(two).toEqual({ score: 0.3, checks: ['a', 'b'] })
+    expect(nextGrade(criteria, 0.3, one, 1)).toEqual(none)
+    expect(nextGrade(criteria, 0.3, none, 'full').checks).toEqual(['a', 'b'])
+    expect(nextGrade(criteria, 0.3, none, 3)).toBe(null)
+    // 기준의 합이 배점을 넘으면 배점까지만
+    expect(nextGrade(criteria, 0.2, one, 2).score).toBe(0.2)
+  })
+
+  it('다른 화면에서 점수만 고치면 예전 체크는 버린다', () => {
+    expect(validChecks(criteria, 0.3, { score: 0.3, checks: ['a'] })).toEqual([])
+    expect(nextGrade(criteria, 0.3, { score: 0.3, checks: ['a'] }, 1)).toEqual({ score: 0.1, checks: ['a'] })
+  })
+
+  it('단계는 하나를 고르고, 직접 입력은 숫자가 그대로 점수(배점 초과는 무시)', () => {
+    expect(nextGrade(levels, 5, none, 2).score).toBe(2)
+    expect(nextGrade(levels, 5, { score: 2, checks: [] }, 1).score).toBe(5)
+    expect(nextGrade(num, 3, none, 2).score).toBe(2)
+    expect(nextGrade(num, 3, none, 4)).toBe(null)
+    expect(nextGrade(normalizeRubric({ mode: 'ox' }), 3, none, 1)).toBe(null)
+  })
+
+  it('총점은 채점한 문항만 더하고, 하나도 없으면 null', () => {
+    expect(totalOfScores([null, undefined])).toBe(null)
+    expect(totalOfScores([0, null])).toBe(0)
+    expect(totalOfScores([0.1, 0.2, null])).toBe(0.3)
   })
 })

@@ -552,6 +552,24 @@ export async function saveGrading(subId, sectionScores) {
 }
 
 /**
+ * 문항 하나의 채점 저장(채점 화면 pages/admin/GradingPage.jsx) — 점수·고른 기준과 총점을 함께 쓴다.
+ * @param {string} subId
+ * @param {string} sectionId
+ * @param {{score:number|null, checks:string[]}} grade score가 null이면 미채점으로 되돌린다
+ * @param {number|null} totalScore 이 점수를 반영한 총점
+ */
+export async function saveSectionGrade(subId, sectionId, grade, totalScore) {
+  await updateDoc(doc(db, 'essaySubmissions', subId), {
+    [`sections.${sectionId}.score`]: grade.score,
+    [`sections.${sectionId}.scoreChecks`]: grade.checks,
+    totalScore,
+    gradedAt: serverTimestamp(),
+    gradedBy: auth.currentUser?.uid || '',
+    updatedAt: serverTimestamp()
+  })
+}
+
+/**
  * 채점 결과(점수)를 학생 화면에 보여줄지 켜고 끈다. 저장(saveGrading)과 별개 동작 — 교사가
  * 채점을 다 마치기 전까지는 저장만 하고 공개하지 않을 수 있게 분리했다.
  * @param {string} subId

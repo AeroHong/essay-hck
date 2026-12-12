@@ -828,6 +828,13 @@ export default function AssignmentDashboard() {
           {isGradable && submissions.length > 0 && (
             <>
               <button
+                onClick={() => navigate(`/admin/assignments/${assignmentId}/grade`)}
+                className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-indigo-700"
+                title="같은 문항을 학생 순서대로 이어서 채점합니다"
+              >
+                🖍 채점하기
+              </button>
+              <button
                 onClick={() => handleReleaseAll(true)}
                 disabled={releasingAll}
                 className="rounded-lg border border-indigo-200 px-3 py-1.5 text-xs font-medium text-indigo-600 transition-colors hover:bg-indigo-50 disabled:opacity-40"

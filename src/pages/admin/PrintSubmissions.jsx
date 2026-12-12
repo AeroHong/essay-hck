@@ -5,6 +5,7 @@ import { getAssignment, getAssignmentClassrooms, getPassage, subscribeSubmission
 import { getTemplate, TEMPLATE_KIND_QUESTION_SET } from '../../services/reportTemplates.js'
 import { subscribeExperimentResults } from '../../services/experiments.js'
 import { useTeamExperimentResults } from '../../hooks/useTeamExperimentResults.js'
+import RedMark from '../../components/grading/RedMark.jsx'
 import ExperimentReport from '../../components/experiment/ExperimentReport.jsx'
 import SketchCanvas, { PromptInk } from '../../components/sketch/SketchCanvas.jsx'
 import { PROMPT_BOX_CLASS, GROUP_BOX_CLASS } from '../../components/sketch/promptBoxes.js'
@@ -394,7 +395,10 @@ function SectionsBody({ template, sub, includePrompts, includeScore, experimentR
               <div className="print-avoid-break mb-1.5 flex items-baseline justify-between gap-3">
                 {sec.heading && <h3 className="text-sm font-bold text-gray-900">{sec.heading}</h3>}
                 {includeScore && sec.maxScore != null && (
-                  <span className="text-xs text-gray-500 tabular-nums">{answer.score ?? '—'} / {sec.maxScore}점</span>
+                  <span className="flex items-center gap-2 text-xs text-gray-500 tabular-nums">
+                    <RedMark score={answer.score} max={sec.maxScore} seed={`${sub.id}|${sec.id}`} size={40} />
+                    {answer.score ?? '—'} / {sec.maxScore}점
+                  </span>
                 )}
               </div>
               {includePrompts && sec.promptHtml && (

@@ -128,3 +128,9 @@ table.et-table td {
   -webkit-print-color-adjust: exact;
   print-color-adjust: exact;
 }
+
+/* 빨간 색연필 채점 표시(components/grading/RedMark.jsx) — 막 채점했을 때 슥 그려지는 움직임 */
+.red-mark-draw path { stroke-dasharray: 1; animation: red-mark-draw .38s ease-out both; }
+@keyframes red-mark-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { .red-mark-draw path { animation: none; } }
+.red-score { font-family: 'Nanum Pen Script', cursive; color: #dc2626; transform: rotate(-6deg); }
