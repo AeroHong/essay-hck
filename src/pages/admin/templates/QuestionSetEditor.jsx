@@ -5,6 +5,9 @@ import { useAuth } from '../../../App.jsx'
 import {
   getTemplate, createTemplate, updateTemplate, getTemplateKind, TEMPLATE_KIND_QUESTION_SET
 } from '../../../services/reportTemplates.js'
+import { getTemplateRubrics, saveTemplateRubrics } from '../../../services/rubrics.js'
+import { finishRubrics } from '../../../utils/grading.js'
+import RubricField from '../../../components/grading/RubricField.jsx'
 import { sanitizePassageHtml, isEmptyHtml, htmlToText } from '../../../utils/sanitizeHtml.js'
 import {
   sectionsToTree, treeToTemplate, treeTotalScore, addChild, emptyParent,
@@ -72,8 +75,8 @@ const inputClass = 'w-full border border-gray-200 rounded-xl px-3 py-2 text-sm f
 const labelClass = 'block text-xs font-bold text-gray-600 mb-1.5'
 const iconBtn = 'text-gray-300 hover:text-indigo-600 disabled:opacity-30 disabled:hover:text-gray-300 px-1.5'
 
-/** 답을 쓰는 칸의 설정 — 필수 응답·배점·분량 가이드·그림 위 표시 */
-function AnswerOptions({ item, onChange }) {
+/** 답을 쓰는 칸의 설정 — 필수 응답·배점·분량 가이드·그림 위 표시·채점 기준(onRubric이 없으면 기준 칸은 숨긴다) */
+function AnswerOptions({ item, label, onChange, rubric, onRubric }) {
   return (
     <>
       <div className="flex flex-wrap items-center gap-4">
@@ -91,6 +94,7 @@ function AnswerOptions({ item, onChange }) {
         </div>
       </div>
       <DrawImageField value={item.drawImage} onChange={drawImage => onChange({ drawImage })} />
+      {onRubric && <RubricField value={rubric} max={Number(item.maxScore) || 0} label={label} onChange={onRubric} />}
     </>
   )
 }
@@ -108,13 +112,17 @@ export default function QuestionSetEditor() {
   const [title, setTitle] = useState('')
   const [descriptionHtml, setDescriptionHtml] = useState('')
   const [tree, setTree] = useState(() => [emptyParent()])
+  // 문항 id → 모범답안·채점 기준. 학생이 읽는 문항 문서와 따로 저장한다(services/rubrics.js)
+  const [rubrics, setRubrics] = useState({})
+  const [rubricError, setRubricError] = useState(false) // 못 불러왔으면 저장할 때 덮어쓰지 않는다
+  const createdIdRef = useRef('') // 문항은 저장됐는데 기준 저장이 실패했을 때, 다시 눌러도 세트가 두 개 생기지 않게
   const [loading, setLoading] = useState(isEdit)
   const [saving, setSaving] = useState(false)
   const [accessDenied, setAccessDenied] = useState(false)
 
   useEffect(() => {
     if (!isEdit) return
-    getTemplate(templateId).then(t => {
+    getTemplate(templateId).then(async t => {
       if (t && t.createdBy !== user.uid) {
         setAccessDenied(true)
         setLoading(false)
@@ -129,6 +137,12 @@ export default function QuestionSetEditor() {
         setDescriptionHtml(t.descriptionHtml || plainToHtml(t.description))
         const loaded = sectionsToTree(t.sections || [], t.questionGroups || [])
         setTree(loaded.length ? loaded : [emptyParent()])
+        try {
+          setRubrics(await getTemplateRubrics(templateId))
+        } catch (err) {
+          console.error('채점 기준 조회 실패:', err)
+          setRubricError(true)
+        }
       }
       setLoading(false)
     })
@@ -138,6 +152,8 @@ export default function QuestionSetEditor() {
   const setChild = (pi, ci, patch) => setTree(prev => prev.map((p, i) => (
     i === pi ? { ...p, children: p.children.map((c, k) => (k === ci ? { ...c, ...patch } : c)) } : p
   )))
+
+  const rubricProps = (id) => (rubricError ? {} : { rubric: rubrics[id], onRubric: r => setRubrics(prev => ({ ...prev, [id]: r })) })
 
   function move(list, idx, dir) {
     const target = idx + dir
@@ -189,8 +205,18 @@ export default function QuestionSetEditor() {
         questionGroups,
         kind: TEMPLATE_KIND_QUESTION_SET
       }
-      if (isEdit) await updateTemplate(templateId, payload)
-      else await createTemplate(payload)
+      let id = templateId || createdIdRef.current
+      if (id) await updateTemplate(id, payload)
+      else id = createdIdRef.current = await createTemplate(payload)
+      if (!rubricError) {
+        try {
+          await saveTemplateRubrics(id, finishRubrics(rubrics, sections))
+        } catch (err) {
+          console.error('채점 기준 저장 실패:', err)
+          alert('문항은 저장했지만 모범답안·채점 기준을 저장하지 못했습니다. 저장을 다시 눌러 주세요.')
+          return
+        }
+      }
       navigate('/admin/question-sets')
     } catch (err) {
       console.error('문항 세트 저장 실패:', err)
@@ -250,6 +276,8 @@ export default function QuestionSetEditor() {
               하위 문항을 만들지 않으면 그 문항 자체가 답을 쓰는 문항이 됩니다.
             </p>
 
+            {rubricError && <p role="alert" className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">모범답안·채점 기준을 불러오지 못했습니다. 문항은 고칠 수 있고, 저장해도 적어 둔 기준은 그대로 남습니다. 기준을 고치려면 새로 고침해 주세요.</p>}
+
             <div className="space-y-5">
               {tree.map((p, pi) => {
                 const n = pi + 1
@@ -284,7 +312,7 @@ export default function QuestionSetEditor() {
                       />
                     </div>
 
-                    {!hasChildren && <AnswerOptions item={p} onChange={patch => setParent(pi, patch)} />}
+                    {!hasChildren && <AnswerOptions item={p} label={autoParentHeading(n)} onChange={patch => setParent(pi, patch)} {...rubricProps(p.id)} />}
 
                     {hasChildren && (
                       <div className="space-y-3 border-l-2 border-indigo-100 pl-4">
@@ -312,14 +340,14 @@ export default function QuestionSetEditor() {
                                 placeholder="예: 그래프의 면적을 이용하여 팽창하는 동안 기체가 한 일을 구하시오."
                               />
                             </div>
-                            <AnswerOptions item={c} onChange={patch => setChild(pi, ci, patch)} />
+                            <AnswerOptions item={c} label={autoChildHeading(n, ci + 1)} onChange={patch => setChild(pi, ci, patch)} {...rubricProps(c.id)} />
                           </div>
                         ))}
                       </div>
                     )}
 
                     <button onClick={() => addChildTo(pi)} className="text-xs font-medium text-indigo-600 hover:text-indigo-800">
-                      + 하위 문항 추가{!hasChildren && ' (지금 쓴 내용은 공통 내용이 되고, 배점·그림 위 표시는 첫 하위 문항으로 옮겨집니다)'}
+                      + 하위 문항 추가{!hasChildren && ' (지금 쓴 내용은 공통 내용이 되고, 배점·채점 기준·그림 위 표시는 첫 하위 문항으로 옮겨집니다)'}
                     </button>
                   </div>
                 )

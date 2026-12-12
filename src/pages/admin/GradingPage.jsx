@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../../App.jsx'
 import { getAssignment, getAssignmentClassrooms, saveSectionGrade, subscribeSubmissions } from '../../services/essay.js'
 import { getTemplate } from '../../services/reportTemplates.js'
-import { saveRubric, subscribeRubrics } from '../../services/rubrics.js'
+import { getTemplateRubrics, resetRubric, saveRubric, subscribeRubrics } from '../../services/rubrics.js'
 import { subscribeExperimentResults } from '../../services/experiments.js'
 import { useTeamExperimentResults } from '../../hooks/useTeamExperimentResults.js'
 import AppHeader from '../../components/brand/AppHeader.jsx'
@@ -72,7 +72,9 @@ export default function GradingPage() {
   const [template, setTemplate] = useState(null)
   const [submissions, setSubmissions] = useState(null)
   const [experimentResults, setExperimentResults] = useState({})
-  const [rubrics, setRubrics] = useState({})
+  const [baseRubrics, setBaseRubrics] = useState({}) // 문항 세트에 적어 둔 기본 기준
+  const [ownRubrics, setOwnRubrics] = useState({}) // 이 배정에서만 고친 기준 — 있으면 기본 기준 대신 쓴다
+  const rubrics = useMemo(() => ({ ...baseRubrics, ...ownRubrics }), [baseRubrics, ownRubrics])
   const [rubricError, setRubricError] = useState(false)
   const [error, setError] = useState('')
   const [secId, setSecId] = useState('')
@@ -103,11 +105,18 @@ export default function GradingPage() {
       const t = a.templateId ? await getTemplate(a.templateId) : null
       if (cancelled) return
       if (!t) { setError('문항을 불러오지 못했습니다.'); return }
+      const base = await getTemplateRubrics(a.templateId).catch(err => {
+        console.error('문항 세트의 채점 기준 조회 실패:', err)
+        setRubricError(true)
+        return {}
+      })
+      if (cancelled) return
+      setBaseRubrics(base)
       setAssignment(a)
       setTemplate(t)
       setSecId(gradableSections(t)[0]?.id || '')
       unsubs.push(subscribeSubmissions(assignmentId, setSubmissions, user.uid))
-      unsubs.push(subscribeRubrics(assignmentId, setRubrics, () => setRubricError(true)))
+      unsubs.push(subscribeRubrics(assignmentId, setOwnRubrics, () => setRubricError(true)))
       if (a.experiment) unsubs.push(subscribeExperimentResults(assignmentId, setExperimentResults, user.uid))
     }).catch(err => {
       console.error('채점 화면 조회 실패:', err)
@@ -278,6 +287,19 @@ export default function GradingPage() {
       console.error('채점 기준 저장 실패:', err)
       alert('채점 기준을 저장하지 못했습니다.')
       return false
+    } finally {
+      setSavingRubric(false)
+    }
+  }
+  async function restoreBaseRubric() {
+    if (!window.confirm('이 배정에서 고친 기준을 버리고 문항 세트에 적어 둔 기준을 쓸까요? 이미 매긴 점수는 바뀌지 않습니다.')) return
+    setSavingRubric(true)
+    setEditing(false)
+    try {
+      await resetRubric(assignmentId, sec.id)
+    } catch (err) {
+      console.error('채점 기준 되돌리기 실패:', err)
+      alert('채점 기준을 되돌리지 못했습니다.')
     } finally {
       setSavingRubric(false)
     }
@@ -508,6 +530,18 @@ export default function GradingPage() {
                       {Object.entries(RUBRIC_MODES).map(([id, m]) => <option key={id} value={id}>{m.label}</option>)}
                     </select>
                     <p className="text-xs text-gray-400">{RUBRIC_MODES[rubric.mode].help}</p>
+                    {baseRubrics[sec.id] && !editing && (ownRubrics[sec.id] ? (
+                      <p className="text-xs text-gray-500">
+                        이 배정에서만 고친 기준입니다.{' '}
+                        <button onClick={restoreBaseRubric} disabled={savingRubric} className="font-medium text-indigo-600 hover:text-indigo-800">문항 세트 기준으로 되돌리기</button>
+                      </p>
+                    ) : <p className="text-xs text-gray-500">문항 세트에 적어 둔 기준입니다. 여기서 고치면 이 배정에만 적용됩니다.</p>)}
+                    {rubric.aiNote && (
+                      <details open className="rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-600">
+                        <summary className="cursor-pointer select-none font-semibold">모범답안</summary>
+                        <p className="mt-1 max-h-48 overflow-y-auto whitespace-pre-wrap leading-relaxed">{rubric.aiNote}</p>
+                      </details>
+                    )}
                     {editing && (
                       <RubricEditor
                         key={`${sec.id}${rubric.mode}`}
@@ -542,6 +576,7 @@ export default function GradingPage() {
           template={template}
           sections={aiSections}
           rubrics={rubrics}
+          notesLocked={rubricError}
           entries={list}
           allNames={allNames}
           isWaiting={(e, sectionId) => gradeOf(e.sub, sectionId).score == null && !suggestionOf(e.sub, sectionId)}

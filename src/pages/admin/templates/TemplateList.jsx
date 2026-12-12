@@ -5,6 +5,7 @@ import {
   listTemplates, updateTemplate, deleteTemplate, listAssignmentsUsingTemplate,
   getTemplateKind
 } from '../../../services/reportTemplates.js'
+import { deleteTemplateRubrics } from '../../../services/rubrics.js'
 import AppHeader from '../../../components/brand/AppHeader.jsx'
 
 // 보고서 양식과 서술형 문항은 같은 컬렉션(reportTemplates)에 kind만 달리 저장되므로, 목록
@@ -62,6 +63,7 @@ export default function TemplateList({ kind = 'report' }) {
     }
     if (!window.confirm(`"${t.title || '(제목 없음)'}" ${config.itemObj} 삭제하시겠습니까? 되돌릴 수 없습니다.`)) return
     await deleteTemplate(t.id)
+    await deleteTemplateRubrics(t.id).catch(err => console.error('채점 기준 삭제 실패:', err))
     reload()
   }
 

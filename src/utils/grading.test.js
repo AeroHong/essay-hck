@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isBlankAnswer, isGradingEnabled, gradableSections, nextGrade, normalizeRubric, totalOfScores, validChecks } from './grading.js'
+import { finishRubrics, isBlankAnswer, isGradingEnabled, gradableSections, nextGrade, normalizeRubric, totalOfScores, validChecks } from './grading.js'
 
 describe('채점 사용 여부', () => {
   it('gradingEnabled가 있으면 그 값, 없으면 예전 규칙(서술형 평가-문항만)', () => {
@@ -80,5 +80,20 @@ describe('답 없음', () => {
       expect(isBlankAnswer(sec, filled)).toBe(false)
     }
     expect(isBlankAnswer({ id: 'a', type: 'experiment' }, undefined)).toBe(false)
+  })
+})
+
+describe('문항 편집 화면의 기준 저장', () => {
+  it('적은 것만, 남아 있는 문항 것만 저장한다', () => {
+    const out = finishRubrics({
+      a: { mode: 'criteria', criteria: [{ id: '1', text: ' 식 ', points: '1.5' }, { id: '2', text: ' ', points: '3' }] },
+      b: { mode: 'num', aiNote: ' 첫 줄\n둘째 줄 ' },
+      c: { mode: 'num', aiNote: ' ' },
+      gone: { mode: 'ox' }
+    }, [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }])
+    expect(out).toEqual({
+      a: { mode: 'criteria', criteria: [{ id: '1', text: '식', points: 1.5 }], levels: [], aiNote: '' },
+      b: { mode: 'num', criteria: [], levels: [], aiNote: '첫 줄\n둘째 줄' }
+    })
   })
 })

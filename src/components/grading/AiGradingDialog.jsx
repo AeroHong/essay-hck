@@ -25,12 +25,12 @@ const fileSafe = name => name.replace(/[/\\?%*:|"<>#]/g, '_').slice(0, 60)
 /**
  * 내 AI로 채점 제안 받기 — 여러 문항의 답안을 문항별로 묶은 파일을 평소 쓰는 AI에 첨부하고, 받은 답을 붙여 넣는다.
  * AI가 빠뜨린 답안은 제안이 없는 채로 남으므로, 남은 것만 다시 보내면 된다.
- * @param {{title:string, template:object, sections:Array<object>, rubrics:object, entries:Array<object>, allNames:string[],
+ * @param {{title:string, template:object, sections:Array<object>, rubrics:object, notesLocked:boolean, entries:Array<object>, allNames:string[],
  *   isWaiting:(entry:object, sectionId:string)=>boolean, onSaveNote:(sectionId:string, note:string)=>Promise<boolean>,
  *   onImport:(suggestions:object)=>void, onClose:()=>void}} props
- *   entries는 채점 목록에 보이는 학생, isWaiting은 점수도 제안도 아직 없는 답안인지
+ *   notesLocked는 기준을 못 불러와 저장하면 덮어쓸 수 있을 때, entries는 채점 목록에 보이는 학생, isWaiting은 점수도 제안도 아직 없는 답안인지
  */
-export default function AiGradingDialog({ title, template, sections, rubrics, entries, allNames, isWaiting, onSaveNote, onImport, onClose }) {
+export default function AiGradingDialog({ title, template, sections, rubrics, notesLocked, entries, allNames, isWaiting, onSaveNote, onImport, onClose }) {
   const dialogRef = useRef(null)
   const promptRef = useRef(null)
   const [excluded, setExcluded] = useState(() => new Set())
@@ -183,7 +183,9 @@ export default function AiGradingDialog({ title, template, sections, rubrics, en
                   <span className="whitespace-nowrap text-xs font-normal text-gray-400">{count}명</span>
                 </label>
                 <div>
-                  <input
+                  <textarea
+                    rows={2}
+                    readOnly={notesLocked}
                     value={notes[id] || ''}
                     onChange={e => setNotes(prev => ({ ...prev, [id]: e.target.value }))}
                     onBlur={() => saveNote(id)}

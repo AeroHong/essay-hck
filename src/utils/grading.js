@@ -42,6 +42,27 @@ export function normalizeRubric(raw) {
   }
 }
 
+/** 입력 중인 기준 줄 → 저장할 줄. 빈 줄은 버리고 점수는 숫자로 */
+export function finishRubricRows(rows) {
+  return (rows || []).filter(r => r.text.trim()).map(r => ({ id: r.id, text: r.text.trim(), points: Math.max(0, Number(r.points) || 0) }))
+}
+
+/**
+ * 문항 편집 화면의 기준 → 저장 형식. 남아 있는 문항만, 실제로 적은 것만 남긴다.
+ * @param {Object<string, object>} rubrics 문항 id → 편집 중인 기준
+ * @param {Array<{id:string}>} sections 저장할 문항
+ */
+export function finishRubrics(rubrics, sections) {
+  const out = {}
+  for (const { id } of sections) {
+    const raw = rubrics[id]
+    if (!raw) continue
+    const rubric = normalizeRubric({ ...raw, criteria: finishRubricRows(raw.criteria), levels: finishRubricRows(raw.levels), aiNote: (raw.aiNote || '').trim() })
+    if (rubric.mode !== 'num' || rubric.aiNote || rubric.criteria.length || rubric.levels.length) out[id] = rubric
+  }
+  return out
+}
+
 // 0.1 같은 소수 배점을 더할 때 0.30000000000000004가 되지 않게
 const round = n => Math.round(n * 100) / 100
 const clampScore = (n, max) => round(Math.max(0, max > 0 ? Math.min(max, n) : n))
