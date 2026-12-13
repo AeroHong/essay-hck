@@ -3,6 +3,14 @@ import { LEAVE_TYPE_LABELS } from '../utils/focusGuard.js'
 
 const SOUND_KEY = 'essay.leaveAlertSound'
 const TOAST_MS = 10000
+const MUTED_KEY = 'essay.leaveAlertMuted' // 확인한 학생(제출물 id) — 다시 이탈해도 팝업·소리를 내지 않는다
+
+function readMuted() {
+  try { return new Set(JSON.parse(localStorage.getItem(MUTED_KEY) || '[]')) } catch { return new Set() }
+}
+function writeMuted(set) {
+  try { localStorage.setItem(MUTED_KEY, JSON.stringify([...set].slice(-500))) } catch { /* 무시 */ }
+}
 
 function readSoundPref() {
   try { return localStorage.getItem(SOUND_KEY) !== 'off' } catch { return true }
@@ -46,8 +54,11 @@ export default function LeaveAlerts({ submissions, onSelect }) {
   const [soundOn, setSoundOn] = useState(readSoundPref)
   const [unseen, setUnseen] = useState(0)
   const [seenKeys, setSeenKeys] = useState(() => new Set()) // 목록을 열어 확인한 알림 — 확인한 알림은 숫자·빨간 표시에서 뺀다
+  const [muted, setMuted] = useState(readMuted)
   const soundOnRef = useRef(soundOn)
   soundOnRef.current = soundOn
+  const mutedRef = useRef(muted)
+  mutedRef.current = muted
 
   useEffect(() => {
     const counts = Object.fromEntries(submissions.map(s => [s.id, s.leaveCount || 0]))
@@ -66,10 +77,15 @@ export default function LeaveAlerts({ submissions, onSelect }) {
       }))
     if (!fresh.length) return
     setAlerts(a => [...fresh, ...a].slice(0, 200))
-    setToasts(t => [...fresh, ...t].slice(0, 5))
-    if (document.visibilityState === 'hidden') setUnseen(n => n + fresh.length)
+    // 확인한 학생은 목록에만 조용히 쌓고(확인한 것으로) 팝업·소리·숫자는 내지 않는다
+    const quiet = fresh.filter(f => mutedRef.current.has(f.subId))
+    if (quiet.length) setSeenKeys(prev => { const n = new Set(prev); quiet.forEach(f => n.add(f.key)); return n })
+    const loud = fresh.filter(f => !mutedRef.current.has(f.subId))
+    if (!loud.length) return
+    setToasts(t => [...loud, ...t].slice(0, 5))
+    if (document.visibilityState === 'hidden') setUnseen(n => n + loud.length)
     if (soundOnRef.current) beep()
-    for (const f of fresh) {
+    for (const f of loud) {
       setTimeout(() => setToasts(t => t.filter(x => x.key !== f.key)), TOAST_MS)
     }
   }, [submissions])
@@ -94,8 +110,18 @@ export default function LeaveAlerts({ submissions, onSelect }) {
     try { localStorage.setItem(SOUND_KEY, next ? 'on' : 'off') } catch { /* 무시 */ }
   }
 
+  function mute(subIds) {
+    setMuted(prev => { const n = new Set(prev); subIds.forEach(id => n.add(id)); writeMuted(n); return n })
+    setToasts(t => t.filter(x => !subIds.includes(x.subId)))
+  }
+  function unmuteAll() {
+    setMuted(new Set())
+    writeMuted(new Set())
+  }
+  const mutedHere = alerts.some(a => muted.has(a.subId)) || submissions.some(s => muted.has(s.id))
+
   function select(alert) {
-    setToasts(t => t.filter(x => x.key !== alert.key))
+    mute([alert.subId])
     setSeenKeys(prev => new Set(prev).add(alert.key))
     const sub = submissions.find(s => s.id === alert.subId)
     if (sub) onSelect(sub)
@@ -104,7 +130,11 @@ export default function LeaveAlerts({ submissions, onSelect }) {
   const newCount = alerts.filter(a => !seenKeys.has(a.key)).length
   // 목록을 열면(또는 열어 둔 채 새 알림이 오면) 모두 확인한 것으로 친다
   useEffect(() => {
-    if (logOpen && newCount > 0) setSeenKeys(new Set(alerts.map(a => a.key)))
+    if (logOpen && newCount > 0) {
+      setSeenKeys(new Set(alerts.map(a => a.key)))
+      mute([...new Set(alerts.map(a => a.subId))]) // 목록에서 본 학생도 확인한 것으로
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [logOpen, newCount, alerts])
 
   return (
@@ -119,6 +149,7 @@ export default function LeaveAlerts({ submissions, onSelect }) {
             <span className="text-lg">⚠️</span>
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-bold text-red-700">{t.name} 화면 이탈</span>
+              <span className="block text-[11px] text-gray-400">누르면 확인 — 이 학생은 다시 팝업으로 알리지 않아요</span>
               <span className="block text-xs text-gray-500">
                 {LEAVE_TYPE_LABELS[t.type] || '화면 이탈'} · {t.count}회째 · {clock(t.at)}
               </span>
@@ -142,6 +173,12 @@ export default function LeaveAlerts({ submissions, onSelect }) {
                 <button onClick={() => setLogOpen(false)} className="text-lg leading-none text-gray-400 hover:text-gray-600" aria-label="닫기">×</button>
               </div>
             </div>
+            {mutedHere && (
+              <div className="flex items-center justify-between gap-2 border-b border-gray-100 bg-gray-50 px-4 py-1.5 text-[11px] text-gray-500">
+                <span>확인한 학생은 다시 이탈해도 팝업 없이 목록에만 쌓여요</span>
+                <button onClick={unmuteAll} className="shrink-0 font-medium text-indigo-600 hover:text-indigo-800">다시 알리기</button>
+              </div>
+            )}
             <div className="max-h-72 overflow-y-auto">
               {alerts.length === 0 ? (
                 <p className="px-4 py-6 text-center text-xs text-gray-400">이 화면을 연 뒤로 감지된 이탈이 없습니다.</p>
