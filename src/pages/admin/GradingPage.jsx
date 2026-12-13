@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../../App.jsx'
 import { getAssignment, getAssignmentClassrooms, saveSectionGrade, subscribeSubmissions } from '../../services/essay.js'
@@ -6,6 +6,7 @@ import { getTemplate } from '../../services/reportTemplates.js'
 import { findSiblingRubrics, getTemplateRubrics, resetRubric, saveRubric, saveTemplateRubric, subscribeRubrics } from '../../services/rubrics.js'
 import { subscribeExperimentResults } from '../../services/experiments.js'
 import { useTeamExperimentResults } from '../../hooks/useTeamExperimentResults.js'
+import { useDataPlacements } from '../../hooks/useDataPlacements.js'
 import AppHeader from '../../components/brand/AppHeader.jsx'
 import AnnotatedAnswer from '../../components/feedback/AnnotatedAnswer.jsx'
 import RedMark from '../../components/grading/RedMark.jsx'
@@ -130,7 +131,10 @@ export default function GradingPage() {
   }, [assignmentId, user])
 
   const teamStudents = useMemo(() => (submissions || []).map(s => ({ uid: s.studentUid, email: s.studentEmail, name: s.studentName })), [submissions])
+  const dataDesign = assignment?.dataCollection?.design || null
+  const { placements } = useDataPlacements(assignmentId, Boolean(dataDesign), teamStudents)
   const teamResults = useTeamExperimentResults(assignmentId, Boolean(assignment?.experiment && assignment?.dataCollection?.design), teamStudents)
+  const experimentOf = useCallback(uid => experimentResults[uid] || teamResults[uid] || null, [experimentResults, teamResults])
 
   // 학번 순 전체 목록. 번호(S01…)는 필터를 바꿔도 그대로다.
   const entries = useMemo(() => {
@@ -659,6 +663,9 @@ export default function GradingPage() {
           onSaveNote={(sectionId, aiNote) => storeRubric({ aiNote }, sectionId)}
           onImport={importSuggestions}
           onClose={() => setAiOpen(false)}
+          design={dataDesign}
+          placements={placements}
+          experimentOf={experimentOf}
         />
       )}
     </div>

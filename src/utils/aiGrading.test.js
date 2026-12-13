@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect } from 'vitest'
-import { answerToken, buildPrompt, htmlToAiText, isAiGradable, parseReply, promptFileName, redactIdentity } from './aiGrading.js'
+import { answerToken, buildPrompt, dataTableText, htmlToAiText, isAiGradable, parseReply, promptFileName, redactIdentity } from './aiGrading.js'
 import { normalizeRubric } from './grading.js'
 import { createMathHtml } from './mathExpression.js'
 
@@ -133,5 +133,27 @@ describe('답안 파일 이름', () => {
     expect(promptFileName('평가', ['1-2'], 2)).toBe('채점요청_평가_문항 1-2_2번째 묶음.txt')
     expect(promptFileName('1/2학기', ['탈출: 속도'])).toBe('채점요청_1_2학기_탈출_ 속도.txt')
     expect(promptFileName('평가', ['문항 1', '문항 2'])).toBe('채점요청_평가_여러 문항.txt')
+  })
+})
+
+describe('학생 자료(공동 데이터·실험 결과)', () => {
+  it('공동 데이터 표를 한 줄에 한 행으로, 상태는 한국어로 쓴다', () => {
+    const table = {
+      columns: [{ key: 'row_id', header: 'row_id' }, { key: 'team', header: 'team' }, { key: 'L', header: '길이 (cm) [L]' }, { key: 'status', header: 'status' }],
+      rows: [{ row_id: 'T1-01', team: 1, L: 20, status: 'valid' }, { row_id: 'T1-02', team: 1, L: null, status: 'excluded' }]
+    }
+    expect(dataTableText(table)).toBe('행 | 모둠 | 길이 (cm) [L] | 상태\nT1-01 | 1 | 20 | 유효\nT1-02 | 1 |  | 분석 제외(교사 지정)')
+    expect(dataTableText({ columns: table.columns, rows: [{ ...table.rows[0], L: 0.61048197552 }] }, { L: 3 })).toContain('| 0.610 |')
+    expect(dataTableText({ columns: table.columns, rows: [] })).toContain('없습니다')
+  })
+
+  it('자료를 넣으면 안내·자료 블록·답안의 자료 꼬리표가 들어가고, 없으면 예전과 같다', () => {
+    const q = { label: '문항 1', questionText: '분석하시오', max: 5, rubric: normalizeRubric(null), answers: [{ code: 'S01-abcdef', text: '답', source: '공동 데이터 1반 3모둠' }] }
+    const withData = buildPrompt([q], '', [{ title: '공동 데이터 1반', text: '행 | 모둠' }])
+    expect(withData).toContain('[학생 자료: 공동 데이터 1반]\n행 | 모둠')
+    expect(withData).toContain('<답안 번호="S01-abcdef" 자료="공동 데이터 1반 3모둠">')
+    expect(withData).toContain('다른 모둠의 값과 비교하지 마세요')
+    const plain = buildPrompt([{ ...q, answers: [{ code: 'S01-abcdef', text: '답' }] }])
+    expect(plain).not.toMatch(/학생 자료|자료=/)
   })
 })

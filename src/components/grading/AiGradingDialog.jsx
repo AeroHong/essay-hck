@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { answerToken, buildPrompt, htmlToAiText, parseReply, promptFileName, redactIdentity } from '../../utils/aiGrading.js'
+import { answerToken, buildPrompt, dataTableText, htmlToAiText, parseReply, promptFileName, redactIdentity } from '../../utils/aiGrading.js'
 import { isBlankAnswer, normalizeRubric, RUBRIC_MODES } from '../../utils/grading.js'
 import { groupMap } from '../../utils/questionTree.js'
+import { buildExportTable, planRows } from '../../utils/dataCollection.js'
+import { subscribeRows } from '../../services/dataSets.js'
+import { fitSummaryLines } from '../experiment/charts.js'
 
 const boxClass = 'w-full rounded-xl border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300'
 const primaryBtn = 'rounded-xl bg-indigo-600 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-indigo-700 disabled:opacity-40'
@@ -9,6 +12,21 @@ const secondaryBtn = 'rounded-xl border border-gray-200 bg-white px-4 py-2 text-
 const warnClass = 'rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800'
 // 한 번에 보낼 학생 수. 너무 많으면 AI가 뒤쪽을 빠뜨리거나 대충 볼 수 있어 나눠 보낼 수 있게 한다(0 = 전체).
 const PART_SIZES = [0, 30, 15, 10]
+
+const labelSafe = text => String(text).replace(/[/\\?%*:|"<>#\s]+/g, '-')
+
+/** 실험 결과의 숫자 — 그림만으로 읽기 어려운 값을 글로도 준다 */
+function experimentText(result) {
+  if (result.tool === 'sound-lab') {
+    const peaks = [...(result.peaks || [])].sort((a, b) => a.f - b.f)
+    return peaks.length
+      ? `공명 진동수 후보(Hz): ${peaks.map(p => `${Number(p.f).toFixed(1)}${p.n != null ? `(n=${p.n})` : ''}`).join(', ')}`
+      : '고른 공명 진동수 후보 없음'
+  }
+  const lines = [`측정점 ${(result.points || []).length}개`]
+  if (result.motionLabel) lines.push(`운동: ${result.motionLabel}`)
+  return [...lines, ...fitSummaryLines(result.fit, result.unit || 'px')].join('\n')
+}
 
 function saveBlob(blob, filename) {
   const url = URL.createObjectURL(blob)
@@ -26,10 +44,11 @@ function saveBlob(blob, filename) {
  * AI가 빠뜨린 답안은 제안이 없는 채로 남으므로, 남은 것만 다시 보내면 된다.
  * @param {{title:string, template:object, sections:Array<object>, rubrics:object, notesLocked:boolean, entries:Array<object>, allNames:string[],
  *   isWaiting:(entry:object, sectionId:string)=>boolean, onSaveNote:(sectionId:string, note:string)=>Promise<boolean>,
- *   onImport:(suggestions:object)=>void, onClose:()=>void}} props
+ *   onImport:(suggestions:object)=>void, onClose:()=>void, design?:object|null, placements?:object, experimentOf?:(uid:string)=>object|null}} props
+ *   design·placements는 공동 데이터 설계와 학생 uid → {set, team}, experimentOf는 그 학생의 실험 결과(개인 또는 모둠)
  *   notesLocked는 기준을 못 불러와 저장하면 덮어쓸 수 있을 때, entries는 채점 목록에 보이는 학생, isWaiting은 점수도 제안도 아직 없는 답안인지
  */
-export default function AiGradingDialog({ title, template, sections, rubrics, notesLocked, entries, allNames, isWaiting, onSaveNote, onImport, onClose }) {
+export default function AiGradingDialog({ title, template, sections, rubrics, notesLocked, entries, allNames, isWaiting, onSaveNote, onImport, onClose, design = null, placements = {}, experimentOf = () => null }) {
   const dialogRef = useRef(null)
   const promptRef = useRef(null)
   const [excluded, setExcluded] = useState(() => new Set())
@@ -41,8 +60,32 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
   const [message, setMessage] = useState('')
   const [failedImages, setFailedImages] = useState([])
   const [result, setResult] = useState(null)
+  const [withMaterials, setWithMaterials] = useState(true)
+  const [rowsBySet, setRowsBySet] = useState({}) // 공동 데이터 반 id → 측정 행
+
+  // 학생마다 분석한 자료: 공동 데이터의 반·모둠과 실험 결과(모둠 결과면 모둠 이름으로, 개인 결과면 학생 번호로)
+  const sourceOf = useMemo(() => {
+    const map = {}
+    for (const e of entries) {
+      const place = design ? placements[e.sub.studentUid] : null
+      const exp = experimentOf(e.sub.studentUid)
+      const expLabel = exp && labelSafe(exp.setId ? `실험결과-${exp.setLabel || place?.set.label || '반'}-${exp.team}모둠` : `실험결과-${e.code}`)
+      if (place || exp) map[e.sub.id] = { place, exp, expLabel }
+    }
+    return map
+  }, [entries, design, placements, experimentOf])
+  const setIds = useMemo(() => [...new Set(Object.values(sourceOf).map(s => s.place?.set.id).filter(Boolean))], [sourceOf])
+  useEffect(() => {
+    const unsubs = setIds.map(id => subscribeRows(id, rows => setRowsBySet(prev => ({ ...prev, [id]: rows || {} }))))
+    return () => unsubs.forEach(u => u())
+  }, [setIds.join('|')]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { dialogRef.current?.showModal() }, [])
+
+  function sourceText(m) {
+    if (!m) return ''
+    return [m.place && `공동 데이터 ${m.place.set.label} ${m.place.team}모둠`, m.exp && m.expLabel].filter(Boolean).join(' · ')
+  }
 
   // 문항 본문과 그림. 같은 그림(하위 문항이 함께 쓰는 공통 자료)은 이름 하나로 한 번만 첨부한다.
   const { guide, questions, images } = useMemo(() => {
@@ -76,9 +119,10 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
     const { text, hasImage } = htmlToAiText(isBlankAnswer(q.section, answer) ? '' : answer.text)
     return {
       entry: e, subId: e.sub.id, sectionId: q.section.id, label: q.label, token, code: `${e.code}-${token}`,
-      rubric: normalizeRubric(rubrics[q.section.id]), max: q.max, hasImage, text: redactIdentity(text, e, allNames)
+      rubric: normalizeRubric(rubrics[q.section.id]), max: q.max, hasImage, text: redactIdentity(text, e, allNames),
+      material: sourceOf[e.sub.id] || null
     }
-  })), [questions, entries, rubrics, allNames])
+  })), [questions, entries, rubrics, allNames, sourceOf])
 
   const waiting = targets.filter(t => t.text && isWaiting(t.entry, t.sectionId))
   const pool = (onlyWaiting ? waiting : targets.filter(t => t.text)).filter(t => !excluded.has(t.sectionId))
@@ -90,10 +134,30 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
   const partStudents = new Set(students.slice(partIndex * size, (partIndex + 1) * size))
   const chosen = pool.filter(t => partStudents.has(t.subId))
   const asked = questions
-    .map(q => ({ ...q, rubric: normalizeRubric(rubrics[q.section.id]), note: notes[q.section.id] || '', answers: chosen.filter(t => t.sectionId === q.section.id) }))
+    .map(q => ({
+      ...q, rubric: normalizeRubric(rubrics[q.section.id]), note: notes[q.section.id] || '',
+      answers: chosen.filter(t => t.sectionId === q.section.id).map(t => ({ ...t, source: withMaterials ? sourceText(t.material) : '' }))
+    }))
     .filter(q => q.answers.length)
-  const prompt = asked.length ? buildPrompt(asked, guide) : ''
-  const usedImages = images.filter(img => prompt.includes(`[그림: ${img.label}]`))
+  // 이번 파일에 든 학생들의 자료만 — 반마다 공동 데이터 표 하나, 실험 결과는 모둠(또는 학생)마다 하나
+  const materials = []
+  const expImages = []
+  if (withMaterials) {
+    const picked = [...new Map(chosen.filter(t => t.material).map(t => [t.subId, t.material])).values()]
+    const sets = [...new Map(picked.filter(m => m.place).map(m => [m.place.set.id, m.place.set])).values()]
+    for (const set of sets) {
+      const rows = rowsBySet[set.id]
+      const text = rows ? dataTableText(buildExportTable(design, planRows(design), rows), Object.fromEntries([...(design.measures || []), ...(design.derived || [])].filter(v => v.decimals != null).map(v => [v.symbol, v.decimals]))) : '(불러오는 중)'
+      materials.push({ title: `공동 데이터 ${set.label}`, text: [design.title && `실험: ${design.title}`, design.question && `탐구 질문: ${design.question}`, text].filter(Boolean).join('\n') })
+    }
+    for (const m of new Map(picked.filter(m => m.exp).map(m => [m.expLabel, m])).values()) {
+      materials.push({ title: m.expLabel, text: [m.exp.pngUrl ? `[그림: ${m.expLabel}]` : '(그림 없음)', experimentText(m.exp)].join('\n') })
+      if (m.exp.pngUrl) expImages.push({ src: m.exp.pngUrl, label: m.expLabel })
+    }
+  }
+  const prompt = asked.length ? buildPrompt(asked, guide, materials) : ''
+  const usedImages = [...images, ...expImages].filter(img => prompt.includes(`[그림: ${img.label}]`))
+  const hasMaterials = Object.keys(sourceOf).length > 0
   const answerImages = chosen.filter(t => t.hasImage).length
 
   const request = `첨부한 채점요청 파일을 처음부터 끝까지 읽고, 파일에 적힌 지시대로 답안 ${chosen.length}개를 모두 채점해 주세요.${usedImages.length ? ' 함께 첨부한 그림도 참고하세요.' : ''}`
@@ -211,6 +275,12 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
           })}
         </ul>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-gray-600">
+          {hasMaterials && (
+            <label className="flex items-center gap-1.5" title="학생(모둠)마다 분석한 공동 데이터 표와 실험 결과를 함께 보내, 답안의 수치가 자기 자료와 맞는지 보게 합니다">
+              <input type="checkbox" checked={withMaterials} onChange={e => setWithMaterials(e.target.checked)} />
+              공동 데이터·실험 결과 함께 보내기
+            </label>
+          )}
           <label className="flex items-center gap-1.5">
             <input type="checkbox" checked={onlyWaiting} onChange={e => { setOnlyWaiting(e.target.checked); setPart(0) }} />
             점수도 제안도 없는 답안만
@@ -230,7 +300,8 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
         </div>
         {chosen.length ? (
           <>
-            {usedImages.length > 0 && <p className={warnClass}>문항·공통 안내에 그림이 {usedImages.length}장 있습니다. 그림도 받아서 답안 파일과 함께 첨부해 주세요.</p>}
+            {usedImages.length > 0 && <p className={warnClass}>{expImages.length ? `문항 그림과 실험 결과 그림이 모두 ${usedImages.length}장` : `문항·공통 안내에 그림이 ${usedImages.length}장`} 있습니다. 그림도 받아서 답안 파일과 함께 첨부해 주세요.</p>}
+            {usedImages.some(img => expImages.includes(img)) && <p className={warnClass}>실험 결과 그림에 학생 이름이 찍혀 있을 수 있습니다. 첨부하기 전에 열어 보고, 이름이 있으면 지우거나 빼 주세요.</p>}
             {answerImages > 0 && <p className={warnClass}>그림이 든 답안이 {answerImages}개 있습니다. 답안 속 그림은 보내지 않으니 직접 확인해 주세요.</p>}
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" onClick={downloadPrompt} className={primaryBtn}>답안 파일 받기 ({partStudents.size}명 · {chosen.length}개)</button>
