@@ -114,6 +114,12 @@ service cloud.firestore {
         request.resource.data.teacherUid == request.auth.uid;
       allow delete: if request.auth != null &&
         (isAdmin() || (isTeacher() && resource.data.teacherUid == request.auth.uid));
+
+      // 채점 회차(services/gradingRounds.js) — 지난 채점 점수·기준 보관본. 학생 점수가 있어 그 배정을 만든 교사만.
+      match /rounds/{roundId} {
+        allow read, write: if request.auth != null && (isAdmin() ||
+          (isTeacher() && get(/databases/$(database)/documents/essayAssignments/$(id)).data.createdBy == request.auth.uid));
+      }
     }
 
     // 반(services/classes.js) — 교사의 반 이름·학년도·Classroom 수업·명단(학생 이메일). 학생 이메일이 있어 교사 본인만.

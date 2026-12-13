@@ -9,13 +9,13 @@ import { listAssignments } from './essay.js'
 
 /**
  * @param {string} assignmentId
- * @param {function(Object<string, object>): void} callback 문항 id → 이 배정에서 고친 기준(없으면 빈 객체)
+ * @param {function(Object<string, object>, number): void} callback 문항 id → 이 배정에서 고친 기준(없으면 빈 객체), 지금 채점 회차(services/gradingRounds.js)
  * @param {function(Error): void} [onError]
  * @returns {function} unsubscribe
  */
 export function subscribeRubrics(assignmentId, callback, onError) {
   return onSnapshot(doc(db, 'essayRubrics', assignmentId), snap => {
-    callback(snap.data()?.sections || {})
+    callback(snap.data()?.sections || {}, Number(snap.data()?.round) || 1)
   }, err => {
     console.error('채점 기준 구독 실패:', err)
     onError?.(err)

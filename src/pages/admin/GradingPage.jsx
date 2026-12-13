@@ -83,6 +83,7 @@ export default function GradingPage() {
   const [experimentResults, setExperimentResults] = useState({})
   const [baseRubrics, setBaseRubrics] = useState({}) // 문항 세트에 적어 둔 기본 기준
   const [ownRubrics, setOwnRubrics] = useState({}) // 이 배정에서만 고친 기준 — 있으면 기본 기준 대신 쓴다
+  const [round, setRound] = useState(1) // 지금 채점 회차(채점 회차 화면에서 새 회차를 시작하면 늘어남)
   const rubrics = useMemo(() => ({ ...baseRubrics, ...ownRubrics }), [baseRubrics, ownRubrics])
   const [rubricError, setRubricError] = useState(false)
   const [siblingRubrics, setSiblingRubrics] = useState({}) // 같은 문항 세트를 쓴 다른 배정의 기준 — 이 배정에 없을 때 가져올 수 있다
@@ -131,7 +132,7 @@ export default function GradingPage() {
       setSecId(gradableSections(t)[0]?.id || '')
       unsubs.push(subscribeSubmissions(assignmentId, setSubmissions, user.uid))
       findSiblingRubrics(a).then(found => { if (!cancelled) setSiblingRubrics(found) }).catch(err => console.error('다른 배정의 채점 기준 조회 실패:', err))
-      unsubs.push(subscribeRubrics(assignmentId, setOwnRubrics, () => setRubricError(true)))
+      unsubs.push(subscribeRubrics(assignmentId, (sections, n) => { setOwnRubrics(sections); setRound(n) }, () => setRubricError(true)))
       if (a.experiment) unsubs.push(subscribeExperimentResults(assignmentId, setExperimentResults, user.uid))
     }).catch(err => {
       console.error('채점 화면 조회 실패:', err)
@@ -418,6 +419,13 @@ export default function GradingPage() {
   const header = (
     <AppHeader title="채점" subtitle={assignment?.title || ''} onBack={() => navigate(`/admin/assignments/${assignmentId}`)}>
       {assignment && <span className="text-xs text-gray-400" role="status">{savingCount > 0 ? '저장 중...' : '자동 저장'}</span>}
+      {assignment && (
+        <button type="button" onClick={() => navigate(`/admin/assignments/${assignmentId}/rounds`)}
+          title="지금 채점을 보관하고 다시 채점하기, 회차 비교·되돌리기"
+          className={`rounded-lg px-2.5 py-1 text-xs font-semibold ${round > 1 ? 'bg-amber-100 text-amber-800 hover:bg-amber-200' : 'border border-slate-200 text-slate-600 hover:bg-slate-50'}`}>
+          🔁 {round > 1 ? `${round}차 채점 중` : '채점 회차'}
+        </button>
+      )}
     </AppHeader>
   )
   if (error) return <div className="min-h-screen bg-canvas">{header}<p className="py-16 text-center text-gray-400">{error}</p></div>
