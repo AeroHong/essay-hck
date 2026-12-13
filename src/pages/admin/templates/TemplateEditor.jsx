@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '../../../App.jsx'
 import { getTemplate, createTemplate, updateTemplate, getTemplateKind, TEMPLATE_KIND_QUESTION_SET } from '../../../services/reportTemplates.js'
+import { getTemplateRubrics, saveTemplateRubrics } from '../../../services/rubrics.js'
+import { finishRubrics } from '../../../utils/grading.js'
 import AppHeader from '../../../components/brand/AppHeader.jsx'
 import ReportTemplateForm, { emptyReportForm, toEditorForm, formToTemplate } from '../../../components/templates/ReportTemplateForm.jsx'
 import { REPORT_TEMPLATE_PRESETS } from '../../../utils/templatePresets.js'
@@ -15,10 +17,14 @@ export default function TemplateEditor() {
   const [loading, setLoading] = useState(isEdit)
   const [saving, setSaving] = useState(false)
   const [accessDenied, setAccessDenied] = useState(false)
+  // 응답 id → 모범답안·채점 기준. 학생도 읽는 양식 문서와 따로 저장한다(services/rubrics.js)
+  const [rubrics, setRubrics] = useState({})
+  const [rubricError, setRubricError] = useState(false) // 못 불러왔으면 저장할 때 덮어쓰지 않는다
+  const createdIdRef = useRef('') // 양식은 저장됐는데 기준 저장이 실패했을 때, 다시 눌러도 양식이 두 개 생기지 않게
 
   useEffect(() => {
     if (!isEdit) return
-    getTemplate(templateId).then(t => {
+    getTemplate(templateId).then(async t => {
       // 본인이 만든 양식만 수정할 수 있다 — 저장 자체는 firestore.rules가 막지만, 편집
       // 가능한 것처럼 보이다 저장에서만 실패하면 혼란스럽다.
       if (t && t.createdBy !== user.uid) {
@@ -32,7 +38,15 @@ export default function TemplateEditor() {
         navigate(`/admin/question-sets/${templateId}/edit`, { replace: true })
         return
       }
-      if (t) setForm(toEditorForm(t))
+      if (t) {
+        setForm(toEditorForm(t))
+        try {
+          setRubrics(await getTemplateRubrics(templateId))
+        } catch (err) {
+          console.error('채점 기준 조회 실패:', err)
+          setRubricError(true)
+        }
+      }
       setLoading(false)
     })
   }, [isEdit, templateId, user, navigate])
@@ -48,10 +62,17 @@ export default function TemplateEditor() {
     if (error) { alert(error); return }
     setSaving(true)
     try {
-      if (isEdit) {
-        await updateTemplate(templateId, payload)
-      } else {
-        await createTemplate(payload)
+      let id = templateId || createdIdRef.current
+      if (id) await updateTemplate(id, payload)
+      else id = createdIdRef.current = await createTemplate(payload)
+      if (!rubricError) {
+        try {
+          await saveTemplateRubrics(id, finishRubrics(rubrics, payload.sections))
+        } catch (err) {
+          console.error('채점 기준 저장 실패:', err)
+          alert('양식은 저장했지만 모범답안·채점 기준을 저장하지 못했습니다. 저장을 다시 눌러 주세요.')
+          return
+        }
       }
       navigate('/admin/templates')
     } catch (err) {
@@ -97,7 +118,7 @@ export default function TemplateEditor() {
           </div>
         )}
 
-        <ReportTemplateForm form={form} setForm={setForm} />
+        <ReportTemplateForm form={form} setForm={setForm} rubrics={rubricError ? null : rubrics} onRubric={(id, r) => setRubrics(prev => ({ ...prev, [id]: r }))} />
 
         <div className="flex gap-2 pt-2">
           <button onClick={() => navigate('/admin/templates')} className="flex-1 py-2.5 rounded-xl border border-gray-200 text-gray-600 text-sm font-medium hover:bg-gray-50">

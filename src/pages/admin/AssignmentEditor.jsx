@@ -13,7 +13,8 @@ import { DESIGN_PRESETS, validateDesign, planRowCount, designOverviewText } from
 import ReportTemplateForm, { toEditorForm, formToTemplate, addAutoSectionGroup } from '../../components/templates/ReportTemplateForm.jsx'
 import { REPORT_TEMPLATE_PRESETS } from '../../utils/templatePresets.js'
 import { isAutoSection } from '../../utils/sectionTypes.js'
-import { isGradingEnabled } from '../../utils/grading.js'
+import { finishRubrics, isGradingEnabled } from '../../utils/grading.js'
+import { getTemplateRubrics, saveTemplateRubrics } from '../../services/rubrics.js'
 
 /** <input type="datetime-local">의 min 속성용 — 지금 이 순간을 로컬 시간대 "YYYY-MM-DDTHH:mm"로. */
 export default function AssignmentEditor() {
@@ -198,7 +199,17 @@ export default function AssignmentEditor() {
     let form = toEditorForm(base)
     if (!editingId) form.title = `${base.title} — ${title.trim() || '이 배정용'}`
     if (addDataset) form = addAutoSectionGroup(form, 'dataset', 'Ⅱ. 실험 결과')
-    setTemplateSheet({ form, editingId, fromPreset: usePreset })
+    setTemplateSheet({ form, editingId, fromPreset: usePreset, rubrics: usePreset ? {} : null })
+    // 고르던 양식의 모범답안·채점 기준도 가져온다(복사본이면 함께 복사된다). 남이 만든 양식이면 읽을 수 없어 빈 채로 시작한다
+    if (!usePreset) {
+      getTemplateRubrics(current.id)
+        .then(rubrics => setTemplateSheet(prev => prev && { ...prev, rubrics }))
+        .catch(err => {
+          console.error('채점 기준 조회 실패:', err)
+          // 이 배정용 양식을 고치는 중이면 못 불러온 기준을 빈 것으로 덮어쓰지 않게 칸을 숨긴다
+          setTemplateSheet(prev => prev && { ...prev, rubrics: editingId ? null : {} })
+        })
+    }
   }
 
   function fillOverviewFromDesign() {
@@ -214,14 +225,26 @@ export default function AssignmentEditor() {
     if (error) { alert(error); return }
     setTemplateSaving(true)
     try {
-      if (templateSheet.editingId) {
-        await updateTemplate(templateSheet.editingId, payload)
-        setTemplates(prev => prev.map(t => (t.id === templateSheet.editingId ? { ...t, ...payload } : t)))
+      let id = templateSheet.editingId
+      if (id) {
+        await updateTemplate(id, payload)
+        setTemplates(prev => prev.map(t => (t.id === id ? { ...t, ...payload } : t)))
       } else {
-        const id = await createTemplate(payload)
+        id = await createTemplate(payload)
         setTemplates(prev => [{ id, ...payload, kind: 'report', active: true, createdBy: user.uid }, ...prev])
         setDraftTemplateIds(prev => [...prev, id])
         setTemplateId(id)
+        // 기준 저장이 실패해 다시 눌러도 양식이 또 생기지 않게, 지금부터는 이 양식을 고치는 것으로 둔다
+        setTemplateSheet(prev => ({ ...prev, editingId: id }))
+      }
+      if (templateSheet.rubrics) {
+        try {
+          await saveTemplateRubrics(id, finishRubrics(templateSheet.rubrics, payload.sections))
+        } catch (err) {
+          console.error('채점 기준 저장 실패:', err)
+          alert('양식은 저장했지만 모범답안·채점 기준을 저장하지 못했습니다. 저장을 다시 눌러 주세요.')
+          return
+        }
       }
       setTemplateSheet(null)
     } catch (err) {
@@ -894,6 +917,8 @@ export default function AssignmentEditor() {
                 form={templateSheet.form}
                 setForm={updater => setTemplateSheet(prev => ({ ...prev, form: typeof updater === 'function' ? updater(prev.form) : updater }))}
                 titlePlaceholder="예: 단진자 공동 실험 보고서"
+                rubrics={templateSheet.rubrics}
+                onRubric={(id, rubric) => setTemplateSheet(prev => ({ ...prev, rubrics: { ...prev.rubrics, [id]: rubric } }))}
                 descriptionAction={dataEnabled && (
                   <button type="button" onClick={fillOverviewFromDesign} className="mt-1.5 rounded-lg border border-emerald-400 bg-white px-2.5 py-1 text-xs font-bold text-emerald-700 hover:bg-emerald-50">
                     📊 설계에서 실험 개요 채우기

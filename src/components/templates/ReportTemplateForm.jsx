@@ -1,5 +1,6 @@
 import React from 'react'
 import { isAutoSection } from '../../utils/sectionTypes.js'
+import RubricField from '../grading/RubricField.jsx'
 import { normalizeTableSpec, linesToList, listToLines } from '../../utils/tableAnswer.js'
 
 // 보고서 양식 편집 폼(제목·설명·그룹/응답) — 양식 편집 화면(TemplateEditor)과 배정 화면의
@@ -92,7 +93,11 @@ export function addAutoSectionGroup(form, type, groupLabel) {
 /**
  * @param {{form, setForm, descriptionAction?: React.ReactNode, titlePlaceholder?: string}} props
  */
-export default function ReportTemplateForm({ form, setForm, descriptionAction = null, titlePlaceholder = '예: 수학 주제형 탐구 보고서' }) {
+/**
+ * @param {Object<string, object>|null} [rubrics] 응답 id → 모범답안·채점 기준. 주면 배점을 넣은 응답 아래에 기준 칸이 나온다
+ * @param {(id:string, rubric:object)=>void} [onRubric]
+ */
+export default function ReportTemplateForm({ form, setForm, descriptionAction = null, titlePlaceholder = '예: 수학 주제형 탐구 보고서', rubrics = null, onRubric }) {
   function set(key, value) {
     setForm(prev => ({ ...prev, [key]: value }))
   }
@@ -284,6 +289,9 @@ export default function ReportTemplateForm({ form, setForm, descriptionAction = 
                         />
                       </div>
                     </div>}
+                    {rubrics && !isAutoSection(s) && Number(s.maxScore) > 0 && (
+                      <RubricField value={rubrics[s.id]} max={Number(s.maxScore)} label={s.heading || s.groupLabel || '응답'} onChange={r => onRubric(s.id, r)} />
+                    )}
                   </div>
                 ))}
 
