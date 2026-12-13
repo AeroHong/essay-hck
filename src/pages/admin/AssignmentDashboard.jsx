@@ -1465,10 +1465,10 @@ export default function AssignmentDashboard() {
                           {sub.studentClass ? `${sub.studentClass}반` : (!hasMultipleClassrooms && rosterEntry ? courseNameOf(rosterEntry.courseId) : '')}
                         </p>
                         {/* 어느 계정으로 로그인했는지 — 명단과 다른 계정이면 여기서 바로 보인다. */}
-                        <p className="text-[11px] text-gray-400 break-all">
-                          {loginEmail || '(이메일 없음)'}
+                        <p className="text-[11px] text-gray-400">
+                          <span className="break-all">{loginEmail || '(이메일 없음)'}</span>
                           {roster && !rosterEntry && (
-                            <span className="ml-1 rounded bg-amber-100 px-1 text-amber-700">명단에 없음</span>
+                            <span className="ml-1 inline-block whitespace-nowrap rounded bg-amber-100 px-1 text-amber-700">명단에 없음</span>
                           )}
                         </p>
                         {sub.rosterEmail && (
