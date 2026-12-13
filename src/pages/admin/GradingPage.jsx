@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../App.jsx'
 import { getAssignment, getAssignmentClassrooms, saveSectionGrade, subscribeSubmissions } from '../../services/essay.js'
 import { getTemplate } from '../../services/reportTemplates.js'
@@ -71,6 +71,9 @@ function ScoreInput({ score, max, onCommit, onEnter }) {
  */
 export default function GradingPage() {
   const { assignmentId } = useParams()
+  // 학생 답안 화면의 '이 학생 채점하기' — ?student=제출물id면 학생별 모드로 그 학생부터
+  const [searchParams] = useSearchParams()
+  const startStudent = searchParams.get('student') || ''
   const navigate = useNavigate()
   const { user } = useAuth()
   const [assignment, setAssignment] = useState(null)
@@ -88,7 +91,8 @@ export default function GradingPage() {
   const [classFilter, setClassFilter] = useState('all')
   const [includeDrafts, setIncludeDrafts] = useState(false)
   const [showNames, setShowNames] = useState(false)
-  const [byStudent, setByStudent] = useState(() => { try { return localStorage.getItem(MODE_KEY) === 'student' } catch { return false } })
+  const [byStudent, setByStudent] = useState(() => { if (startStudent) return true; try { return localStorage.getItem(MODE_KEY) === 'student' } catch { return false } })
+  const startedRef = useRef(false)
   const [editing, setEditing] = useState(false)
   const [savingRubric, setSavingRubric] = useState(false)
   const [saveError, setSaveError] = useState('')
@@ -319,6 +323,17 @@ export default function GradingPage() {
     } else return
     e.preventDefault()
   }
+  // ?student=로 왔으면 목록이 준비된 뒤 한 번만 그 학생·아직 채점 안 한 첫 문항으로(미제출이면 미제출 포함을 켠다)
+  useEffect(() => {
+    if (!startStudent || startedRef.current || !submissions || !template) return
+    const entry = entries.find(e => e.sub.id === startStudent)
+    if (!entry) return
+    startedRef.current = true
+    if (entry.sub.status !== 'submitted') setIncludeDrafts(true)
+    setClassFilter('all')
+    setSubId(entry.sub.id)
+    setSecId(firstUngradedSection(entry)?.id || sections[0]?.id || '')
+  }) // eslint-disable-line react-hooks/exhaustive-deps
   // 학생별 모드에서 채점 중인 문항이 화면 밖이면 보이게
   useEffect(() => { if (byStudent) activeBlockRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }, [byStudent, secId, currentId])
   useEffect(() => {

@@ -15,7 +15,7 @@ export default function AppHeader({ title, subtitle, onBack, children, className
   const navigate = useNavigate()
   return (
     <header className={`sticky top-0 ${z} border-b border-slate-200/80 bg-white/90 backdrop-blur ${className}`}>
-      <div className="flex min-h-[60px] items-center gap-3 px-4 py-2.5 sm:px-6">
+      <div className="flex min-h-[60px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 sm:px-6">
         {title == null ? (
           <button type="button" onClick={() => navigate(homeTo)} className="rounded-xl" aria-label="홈으로">
             <Logo size={36} />
@@ -35,14 +35,15 @@ export default function AppHeader({ title, subtitle, onBack, children, className
                 ←
               </button>
             )}
-            <div className="min-w-0 flex-1">
+            {/* 버튼이 많아도 제목이 사라지지 않게 최소 폭을 두고, 모자라면 버튼 영역이 아랫줄로 내려간다 */}
+            <div className="min-w-[10rem] flex-1">
               <h1 className="truncate text-base font-extrabold tracking-tight text-slate-900">{title}</h1>
               {subtitle && <div className="truncate text-xs text-slate-500">{subtitle}</div>}
             </div>
           </>
         )}
         {title == null && <div className="flex-1" />}
-        {children && <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{children}</div>}
+        {children && <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">{children}</div>}
       </div>
     </header>
   )

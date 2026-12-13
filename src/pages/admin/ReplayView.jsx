@@ -424,7 +424,18 @@ export default function ReplayView() {
 
   return (
     <div className="min-h-screen bg-canvas flex flex-col">
-      <AppHeader title={submission?.studentName || '작성 과정 재생'} subtitle={<>{submission?.studentClass ? `${submission.studentClass}반` : ''}</>} onBack={() => navigate(`/admin/assignments/${assignmentId}`)} className="print:hidden" />
+      <AppHeader title={submission?.studentName || '작성 과정 재생'} subtitle={<>{submission?.studentClass ? `${submission.studentClass}반` : ''}</>} onBack={() => navigate(`/admin/assignments/${assignmentId}`)} className="print:hidden">
+        {isGradable && submission && !submission.excluded && (
+          <button
+            type="button"
+            onClick={() => navigate(`/admin/assignments/${assignmentId}/grade?student=${encodeURIComponent(submission.id)}`)}
+            className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700"
+            title="채점 화면(학생별)에서 이 학생의 답안 전체를 채점 기준으로 채점합니다"
+          >
+            ✏️ 이 학생 채점하기
+          </button>
+        )}
+      </AppHeader>
 
       {/* 화면에선 안 보이고 인쇄(PDF 저장)할 때만 보이는 제목 — header가 print:hidden이라 대신 필요 */}
       <div className="hidden print:block mb-3">
