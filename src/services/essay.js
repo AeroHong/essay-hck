@@ -629,6 +629,35 @@ export async function setSubmissionExcluded(subId, excluded) {
 }
 
 /**
+ * 두 계정으로 쓴 답안 합치기(utils/mergeSubmissions.js buildMerge 결과) — 학교 계정 제출물을 고치고 개인 계정 제출물은 제외한다.
+ * 둘을 한 번에 쓴다(하나만 바뀌는 일이 없게).
+ * @param {string} schoolSubId
+ * @param {string} personalSubId
+ * @param {object} set buildMerge().set
+ */
+export async function mergeSubmissionInto(schoolSubId, personalSubId, set) {
+  const batch = writeBatch(db)
+  batch.update(doc(db, 'essaySubmissions', schoolSubId), { ...set, updatedAt: serverTimestamp() })
+  batch.update(doc(db, 'essaySubmissions', personalSubId), { excluded: true, mergedInto: schoolSubId, updatedAt: serverTimestamp() })
+  await batch.commit()
+}
+
+/**
+ * 합치기 되돌리기 — 학교 계정 제출물을 원래 값으로(buildUnmerge), 개인 계정 제출물은 다시 목록으로.
+ * @param {string} schoolSubId
+ * @param {string} personalSubId
+ * @param {{set: object, del: string[]}} plan buildUnmerge 결과
+ */
+export async function unmergeSubmission(schoolSubId, personalSubId, plan) {
+  const batch = writeBatch(db)
+  const patch = { ...plan.set, updatedAt: serverTimestamp() }
+  for (const path of plan.del) patch[path] = deleteField()
+  batch.update(doc(db, 'essaySubmissions', schoolSubId), patch)
+  batch.update(doc(db, 'essaySubmissions', personalSubId), { excluded: false, mergedInto: deleteField(), updatedAt: serverTimestamp() })
+  await batch.commit()
+}
+
+/**
  * 교사 강제 제출(부정행위 적발 등). 학생 화면은 subscribeSubmission으로 이 변화를 바로 받아
  * 잠기고, 제출 내용은 학생이 마지막으로 자동저장한 내용 그대로다(자동저장 간격 0.7초). 잠긴
  * 뒤 학생 쪽에서 오는 쓰기는 firestore.rules(status != 'submitted')가 막는다.

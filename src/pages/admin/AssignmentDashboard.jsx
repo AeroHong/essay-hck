@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { ref, onValue } from 'firebase/database'
 import { useAuth } from '../../App.jsx'
-import { getAssignment, getPassage, subscribeSubmissions, reopenSubmission, restartSubmissionTimer, updateAssignment, getAssignmentClassrooms, startExam, pauseExam, resumeExam, openMakeupExam, clearMakeupExam, linkSubmissionToRoster, forceSubmitSubmission, setSubmissionExcluded, saveTeacherMemo, subscribeTeacherMemos } from '../../services/essay.js'
+import { getAssignment, getPassage, subscribeSubmissions, reopenSubmission, restartSubmissionTimer, updateAssignment, getAssignmentClassrooms, startExam, pauseExam, resumeExam, openMakeupExam, clearMakeupExam, linkSubmissionToRoster, forceSubmitSubmission, setSubmissionExcluded, unmergeSubmission, saveTeacherMemo, subscribeTeacherMemos } from '../../services/essay.js'
 import { releaseFeedbackForAssignment } from '../../services/feedback.js'
 import { getTemplate } from '../../services/reportTemplates.js'
 import { releaseGrades } from '../../services/gradeRelease.js'
@@ -28,6 +28,8 @@ import { useTeamExperimentResults } from '../../hooks/useTeamExperimentResults.j
 import { sectionHasAnswer } from '../../utils/sketch.js'
 import { hasClassroomConfig, signInToClassroom, listMyCourses, createCourseWork, updateCourseWorkDescription, courseWorkExists, getClassroomErrorMessage, getCourseStudentCount, listCourseStudents, isClassroomConnected, hasEmailScope } from '../../services/classroom.js'
 import AppHeader from '../../components/brand/AppHeader.jsx'
+import MergeSubmissionDialog from '../../components/dashboard/MergeSubmissionDialog.jsx'
+import { buildUnmerge } from '../../utils/mergeSubmissions.js'
 import { readRosterCache, writeRosterCache } from '../../utils/rosterCache.js'
 
 /** handlePublishToClassroom과 반드시 같은 문구를 써야 한다 — "설명 동기화" 버튼이
@@ -118,6 +120,7 @@ export default function AssignmentDashboard() {
   const [{ scores: absentScores, mails: absentMails }, setAbsentGrades] = useState({ scores: {}, mails: {} }) // 미참여 학생 이메일 → 점수, 메일 보낸 횟수
   const [absentScoreInput, setAbsentScoreInput] = useState('')
   const [savingAbsent, setSavingAbsent] = useState(false)
+  const [mergeTarget, setMergeTarget] = useState(null) // 학교 계정으로 합칠 개인 계정 제출물
   const [linkTarget, setLinkTarget] = useState(null) // 제출물과 연결할 미참여 학생 {email, name, courseId}
   const [linking, setLinking] = useState(false)
 
@@ -699,6 +702,20 @@ export default function AssignmentDashboard() {
     } catch (err) {
       console.error('명단 제외 실패:', err)
       alert('제외하지 못했습니다.')
+    }
+  }
+  async function handleUnmerge(sub) {
+    const school = submissions.find(s => s.id === sub.mergedInto)
+    if (!school?.mergeBackup || school.mergeBackup.fromSubId !== sub.id) {
+      alert('합친 학교 계정 답안을 찾지 못했습니다. 학교 계정 답안이 제외되었는지 확인해 주세요.')
+      return
+    }
+    if (!window.confirm(`${sub.studentEmail || '개인 계정'}과 합친 것을 되돌릴까요?\n\n${school.studentEmail || '학교 계정'} 답안은 합치기 전으로 돌아가고, 개인 계정 답안은 다시 목록에 나옵니다. 합친 뒤 학교 계정에서 바뀐 답·점수는 합치기 전 값으로 돌아갑니다.`)) return
+    try {
+      await unmergeSubmission(school.id, sub.id, buildUnmerge(school.mergeBackup))
+    } catch (err) {
+      console.error('합치기 되돌리기 실패:', err)
+      alert('되돌리지 못했습니다.')
     }
   }
   async function handleRestore(sub) {
@@ -1547,6 +1564,15 @@ export default function AssignmentDashboard() {
                               제외
                             </button>
                           )}
+                          {!rosterEntry && roster && (
+                            <button
+                              onClick={(e) => { e.stopPropagation(); setMergeTarget(sub) }}
+                              className="text-xs text-gray-400 hover:text-indigo-600"
+                              title="같은 학생이 학교 계정으로도 썼다면, 문항마다 고른 답을 학교 계정으로 모읍니다(되돌릴 수 있음)"
+                            >
+                              학교 계정으로 합치기
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -1613,9 +1639,16 @@ export default function AssignmentDashboard() {
                   <span className="font-medium text-gray-700">{sub.studentName || '(이름 없음)'}</span>
                   <span className="break-all text-xs text-gray-500">{sub.studentEmail}</span>
                   <span className="text-xs text-gray-500">{sub.status === 'submitted' ? '제출함' : '작성 중'} · {sub.charCount || 0}자</span>
+                  {sub.mergedInto && (
+                    <span className="rounded bg-indigo-50 px-1.5 text-xs text-indigo-700">
+                      → {submissions.find(s => s.id === sub.mergedInto)?.studentEmail || '학교 계정'}에 합침
+                    </span>
+                  )}
                   <span className="ml-auto flex gap-3 text-xs font-medium text-indigo-600">
                     <button onClick={() => navigate(`/admin/assignments/${assignmentId}/student/${sub.studentUid}`)} className="hover:text-indigo-800">답안 보기</button>
-                    <button onClick={() => handleRestore(sub)} className="hover:text-indigo-800">되돌리기</button>
+                    {sub.mergedInto
+                      ? <button onClick={() => handleUnmerge(sub)} className="hover:text-indigo-800">합치기 되돌리기</button>
+                      : <button onClick={() => handleRestore(sub)} className="hover:text-indigo-800">되돌리기</button>}
                   </span>
                 </li>
               ))}
@@ -1625,6 +1658,16 @@ export default function AssignmentDashboard() {
       </main>
 
       {focusGuardActive && <LeaveAlerts submissions={submissions} onSelect={focusSubmissionRow} />}
+
+      {mergeTarget && (
+        <MergeSubmissionDialog
+          personal={mergeTarget}
+          candidates={submissions.filter(s => roster?.[matchEmailOf(s)] && s.id !== mergeTarget.id)}
+          template={template}
+          usesSections={usesSections}
+          onClose={() => setMergeTarget(null)}
+        />
+      )}
 
       {linkTarget && (
         <div
