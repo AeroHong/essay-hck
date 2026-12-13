@@ -2,6 +2,9 @@ import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, query, serverTimes
 import { db } from '../firebase.js'
 import { rosterFromClasses } from '../utils/classRoster.js'
 import { writeRosterCache } from '../utils/rosterCache.js'
+import { isGradingEnabled } from '../utils/grading.js'
+import { listSubmissionsOnce } from './essay.js'
+import { getTemplate } from './reportTemplates.js'
 
 // ─── 반(essayClasses) ─────────────────────────────
 // essayClasses/{id} = { teacherUid, name, year(학년도), term('1학기'|'2학기'), courseId, courseName(Classroom 수업),
@@ -91,4 +94,21 @@ export async function syncClassesFromRoster(teacherUid, perCourse, { year, term 
     }
   }
   return { updated, created }
+}
+
+/**
+ * 반별 성적표에 쓸 배정 데이터 — 채점을 켠 배정마다 양식·제출물(제외 학생 뺌)·미참여 점수를 모은다.
+ * @param {string} teacherUid
+ * @param {Array<object>} assignments 이 반이 들어간 배정
+ * @returns {Promise<Array<{assignment, template, submissions, absentScores}>>}
+ */
+export async function loadGradebookColumns(teacherUid, assignments) {
+  return Promise.all(assignments.filter(isGradingEnabled).map(async assignment => {
+    const [template, submissions, rubricSnap] = await Promise.all([
+      assignment.templateId ? getTemplate(assignment.templateId) : null,
+      listSubmissionsOnce(assignment.id, teacherUid),
+      getDoc(doc(db, 'essayRubrics', assignment.id))
+    ])
+    return { assignment, template, submissions, absentScores: rubricSnap.data()?.absentScores || {} }
+  }))
 }

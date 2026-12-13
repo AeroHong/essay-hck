@@ -176,7 +176,12 @@ export default function ClassesPage() {
           </ol>
         )}
 
-        <div className="mt-3 flex flex-wrap gap-1.5">
+        <button onClick={() => navigate(`/admin/classes/${cls.id}/grades`)}
+          className="mt-3 w-full rounded-xl bg-indigo-600 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
+          📊 성적표
+        </button>
+
+        <div className="mt-2 flex flex-wrap gap-1.5">
           <button onClick={() => setOpenMembers(openMembers === cls.id ? null : cls.id)} className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50">
             {openMembers === cls.id ? '명단 접기' : '명단 보기'}
           </button>

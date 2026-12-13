@@ -622,6 +622,12 @@ export function subscribeSubmissions(assignmentId, callback, teacherUid) {
   })
 }
 
+/** 한 번만 읽는 제출물 목록(교사) — 제외한 학생·교사 미리보기는 뺀다. 반별 성적표처럼 여러 배정을 모을 때 쓴다. */
+export async function listSubmissionsOnce(assignmentId, teacherUid) {
+  const snap = await getDocs(query(collection(db, 'essaySubmissions'), where('assignmentId', '==', assignmentId), where('teacherUid', '==', teacherUid)))
+  return snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(s => !isOwnPreview(s) && !s.excluded)
+}
+
 /**
  * 잘못 들어온 학생을 이 배정에서 빼거나 되돌린다. 다른 반 평가에 답을 쓴 경우일 수 있어 답안은 지우지 않는다.
  * 되돌릴 때 필드를 지우지 않고 false로 두는 것은, 학생 화면이 바뀐 값을 합쳐서 반영하기 때문이다.

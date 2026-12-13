@@ -66,6 +66,24 @@ export async function tableToXlsxBlob(table, info) {
   return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
 }
 
+/**
+ * 여러 시트 → .xlsx Blob. 첫 줄은 굵게, 고정.
+ * @param {Array<{name: string, rows: Array<Array<string|number>>, widths?: number[]}>} sheets
+ */
+export async function sheetsToXlsxBlob(sheets) {
+  const { default: ExcelJS } = await import('exceljs')
+  const wb = new ExcelJS.Workbook()
+  for (const sh of sheets) {
+    const ws = wb.addWorksheet(sh.name)
+    for (const r of sh.rows) ws.addRow(r)
+    ws.getRow(1).font = { bold: true }
+    ws.views = [{ state: 'frozen', ySplit: 1 }]
+    if (sh.widths) ws.columns = sh.widths.map(width => ({ width }))
+  }
+  const buf = await wb.xlsx.writeBuffer()
+  return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+}
+
 export function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
