@@ -29,6 +29,7 @@ import { sectionHasAnswer } from '../../utils/sketch.js'
 import { hasClassroomConfig, signInToClassroom, listMyCourses, createCourseWork, updateCourseWorkDescription, courseWorkExists, getClassroomErrorMessage, getCourseStudentCount, listCourseStudents, isClassroomConnected, hasEmailScope } from '../../services/classroom.js'
 import AppHeader from '../../components/brand/AppHeader.jsx'
 import MergeSubmissionDialog from '../../components/dashboard/MergeSubmissionDialog.jsx'
+import ClassroomGradeDialog from '../../components/dashboard/ClassroomGradeDialog.jsx'
 import { buildUnmerge } from '../../utils/mergeSubmissions.js'
 import { readRosterCache, writeRosterCache } from '../../utils/rosterCache.js'
 
@@ -104,6 +105,7 @@ export default function AssignmentDashboard() {
   const [releasingAll, setReleasingAll] = useState(false)
   const [releasingFeedback, setReleasingFeedback] = useState(false)
   const [mailOpen, setMailOpen] = useState(false)
+  const [gradeSyncOpen, setGradeSyncOpen] = useState(false)
   const [startingExam, setStartingExam] = useState(false)
   const [syncingFor, setSyncingFor] = useState(null) // 지금 설명을 다시 동기화 중인 courseId
   // 제출자 이메일 ↔ 소속 수업 매칭 — "명단 불러오기"를 눌러야 채워진다(Classroom 로그인
@@ -704,6 +706,17 @@ export default function AssignmentDashboard() {
       alert('제외하지 못했습니다.')
     }
   }
+  async function openGradeSync() {
+    try {
+      // 팝업이 막히지 않게 버튼을 누른 그 자리에서 연결한다
+      if (!isClassroomConnected() || !hasEmailScope()) await signInToClassroom()
+      setGradeSyncOpen(true)
+    } catch (err) {
+      console.error('Classroom 연결 실패:', err)
+      alert(getClassroomErrorMessage(err))
+    }
+  }
+
   async function handleUnmerge(sub) {
     const school = submissions.find(s => s.id === sub.mergedInto)
     if (!school?.mergeBackup || school.mergeBackup.fromSubId !== sub.id) {
@@ -974,6 +987,16 @@ export default function AssignmentDashboard() {
               >
                 ✉ 결과 메일
               </button>
+              {getAssignmentClassrooms(assignment).some(c => c.courseWorkId) && hasClassroomConfig() && (
+                <button
+                  onClick={openGradeSync}
+                  disabled={releasingAll || !template}
+                  className="rounded-lg border border-emerald-200 px-3 py-1.5 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-50 disabled:opacity-40"
+                  title="채점 결과를 Classroom 과제의 임시 점수로 넣습니다"
+                >
+                  🎓 Classroom 점수
+                </button>
+              )}
             </>
           )}
           {submissions.length > 0 && (
@@ -1755,6 +1778,18 @@ export default function AssignmentDashboard() {
             </div>
           </div>
         </div>
+      )}
+
+      {gradeSyncOpen && (
+        <ClassroomGradeDialog
+          assignment={assignment}
+          template={template}
+          classrooms={getAssignmentClassrooms(assignment)}
+          submissions={submissions}
+          emailOf={matchEmailOf}
+          absentScores={absentScores}
+          onClose={() => setGradeSyncOpen(false)}
+        />
       )}
 
       {mailOpen && (

@@ -278,3 +278,53 @@ export async function courseWorkExists(courseId, courseWorkId) {
     throw err
   }
 }
+
+// ─── 점수 보내기 — 이 앱이 만든 과제(courseWork)만 점수·만점을 바꿀 수 있다(Classroom API 제한) ───
+
+/** 과제 정보(만점 maxPoints 포함) */
+export async function getCourseWork(courseId, courseWorkId) {
+  const res = await window.gapi.client.classroom.courses.courseWork.get({ courseId, id: courseWorkId })
+  return res.result
+}
+
+/** 과제 만점 바꾸기 — 만점이 없으면 Classroom이 점수를 받지 않는다 */
+export async function setCourseWorkMaxPoints(courseId, courseWorkId, maxPoints) {
+  await window.gapi.client.classroom.courses.courseWork.patch({
+    courseId,
+    id: courseWorkId,
+    updateMask: 'maxPoints',
+    resource: { maxPoints }
+  })
+}
+
+/**
+ * 과제의 학생 제출 칸 전부 — 학생마다 하나씩 Classroom이 만들어 둔다.
+ * @returns {Promise<Array<{id: string, userId: string, state: string, draftGrade?: number, assignedGrade?: number}>>}
+ */
+export async function listStudentSubmissions(courseId, courseWorkId) {
+  const out = []
+  let pageToken = ''
+  do {
+    const res = await window.gapi.client.classroom.courses.courseWork.studentSubmissions.list({
+      courseId, courseWorkId, pageSize: 100, pageToken: pageToken || undefined
+    })
+    for (const s of res.result.studentSubmissions || []) {
+      out.push({ id: s.id, userId: s.userId, state: s.state, draftGrade: s.draftGrade, assignedGrade: s.assignedGrade })
+    }
+    pageToken = res.result.nextPageToken || ''
+  } while (pageToken)
+  return out
+}
+
+/**
+ * 임시 점수(draftGrade) 넣기 — 학생에게는 보이지 않고, 교사가 Classroom에서 '반환'하면 확정 점수가 된다.
+ */
+export async function setDraftGrade(courseId, courseWorkId, submissionId, grade) {
+  await window.gapi.client.classroom.courses.courseWork.studentSubmissions.patch({
+    courseId,
+    courseWorkId,
+    id: submissionId,
+    updateMask: 'draftGrade',
+    resource: { draftGrade: grade }
+  })
+}
