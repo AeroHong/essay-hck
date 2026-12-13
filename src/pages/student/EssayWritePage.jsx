@@ -177,6 +177,7 @@ export default function EssayWritePage() {
   serverOffsetRef.current = serverOffsetMs
   const loadedAtRef = useRef(null)
   const [timeUp, setTimeUp] = useState(false)
+  const [closedEmpty, setClosedEmpty] = useState(false) // 마감한 배정에 참여 기록 없이 들어옴
 
   useEffect(() => {
     if (!readyToLoadContent || contentLoadStartedRef.current) return
@@ -213,11 +214,12 @@ export default function EssayWritePage() {
             name: userInfo?.name || user.displayName || '',
             class: userInfo?.class || '',
             email: user.email || ''
-          }, a.createdBy, tpl?.sections)
+          }, a.createdBy, tpl?.sections, { create: a.status !== 'closed' })
         } catch (err) {
           throw new Error(`내 작성 공간 생성 실패: ${err.message || err.code || '권한 또는 네트워크 오류'}`)
         }
         if (cancelled) return
+        if (!sub) { setClosedEmpty(true); return }
         // 방금 만든 제출물은 startedAt이 serverTimestamp() 센티널이라 시각을 못 읽는다 —
         // 대기실 없는 배정의 제한시간 기준으로 쓸 수 있게 지금(서버 기준) 시각을 기억해둔다.
         loadedAtRef.current = Date.now() + serverOffsetRef.current
@@ -479,6 +481,23 @@ export default function EssayWritePage() {
     )
   }
 
+  if (closedEmpty && assignment) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-canvas px-4">
+        <div className="w-full max-w-md rounded-2xl border border-gray-200 bg-white p-8 text-center shadow-sm">
+          <p className="text-4xl">🔒</p>
+          <h1 className="mt-3 text-lg font-bold text-gray-900">마감된 평가입니다</h1>
+          <p className="mt-1 text-sm font-medium text-gray-600">{assignment.title}</p>
+          <p className="mt-4 text-sm leading-relaxed text-gray-500">
+            선생님이 이 평가를 마감해서 더 이상 답안을 쓸 수 없어요.<br />
+            이 계정({user?.email})으로 참여한 기록은 없습니다. 다른 계정으로 응시했거나 응시해야 한다면 선생님께 알려 주세요.
+          </p>
+          <button onClick={() => navigate('/')} className="mt-6 rounded-xl bg-indigo-600 px-5 py-2 text-sm font-semibold text-white hover:bg-indigo-700">홈으로</button>
+        </div>
+      </div>
+    )
+  }
+
   if (error) {
     return (
       <div className="flex items-center justify-center min-h-screen bg-canvas">
@@ -677,8 +696,14 @@ export default function EssayWritePage() {
         </div>
       )}
 
+      {assignment.status === 'closed' && (
+        <div role="status" className="border-b border-gray-300 bg-gray-100 px-4 py-3 text-center text-sm text-gray-800">
+          <b>🔒 마감된 평가입니다.</b> 답안을 더 고칠 수 없어요.
+          {submission?.status === 'submitted' ? ' 제출한 답안은 아래에서 볼 수 있습니다.' : ' 제출하지 못한 답안은 마지막으로 저장된 내용이 선생님께 남아 있습니다.'}
+        </div>
+      )}
       {/* 안내 배너 */}
-      <div className="bg-indigo-50 border-b border-indigo-100 px-4 py-2 text-center">
+      <div className={`bg-indigo-50 border-b border-indigo-100 px-4 py-2 text-center ${assignment.status === 'closed' ? 'hidden' : ''}`}>
         <p className="text-xs text-indigo-700">
           {waiting ? '선생님이 평가를 시작하면 문항이 나타납니다. ' : paused ? '선생님이 평가를 잠시 멈췄습니다. 재개하면 작성하던 답안으로 돌아갑니다. ' : ''}
           본인이 직접 작성해야 하며, 작성 과정이 함께 기록됩니다.{' '}

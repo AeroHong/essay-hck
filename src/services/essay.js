@@ -370,11 +370,13 @@ const emptySectionAnswer = () => ({
  *   체크하지 않아도 되게 한다. 안 넘기면 지금까지의 essay 타입(text 한 칸)으로 만든다.
  * @returns {Promise<object>}
  */
-export async function getOrCreateSubmission(assignmentId, student, teacherUid, templateSections) {
+export async function getOrCreateSubmission(assignmentId, student, teacherUid, templateSections, { create = true } = {}) {
   const id = submissionId(assignmentId, student.uid)
   const ref = doc(db, 'essaySubmissions', id)
   const snap = await getDoc(ref)
   if (snap.exists()) return { id, ...snap.data() }
+  // 마감한 배정은 새로 만들지 않는다(빈 답안이 '참여'로 잡히지 않게) — 규칙도 막는다
+  if (!create) return null
 
   const base = {
     assignmentId,

@@ -157,14 +157,18 @@ service cloud.firestore {
       // (services/essay.js의 subscribeSubmissions가 그렇게 만든다).
       allow list: if request.auth != null &&
         (isAdmin() || (isTeacher() && resource.data.teacherUid == request.auth.uid));
-      allow create: if request.auth != null && request.resource.data.studentUid == request.auth.uid;
+      // 마감한 배정에는 학생이 새로 만들거나 고칠 수 없다(교사·admin은 그대로)
+      allow create: if request.auth != null && request.resource.data.studentUid == request.auth.uid &&
+        get(/databases/$(database)/documents/essayAssignments/$(request.resource.data.assignmentId)).data.status != 'closed';
       allow update: if request.auth != null &&
-        ((resource.data.studentUid == request.auth.uid && resource.data.status != 'submitted') ||
+        ((resource.data.studentUid == request.auth.uid && resource.data.status != 'submitted' &&
+          get(/databases/$(database)/documents/essayAssignments/$(resource.data.assignmentId)).data.status != 'closed') ||
           isAdmin() || (isTeacher() && resource.data.teacherUid == request.auth.uid));
 
-      // 작성 로그(input/keydown/paste) 서브컬렉션: 본인 또는 그 교사/admin, 제출 잠금
-      // 전까지만 작성 가능
-      match /{sub=**} {
+      // 작성 로그(inputLogs·keydownLogs·pasteLogs·inkLogs·focusEvents) 서브컬렉션: 본인 또는 그 교사/admin, 제출 잠금
+      // 전까지만 작성 가능. {sub=**}로 쓰면 0단계도 맞아 답안 문서 자체에 이 규칙이 붙어(학생이 지우기·마감 뒤 고치기 가능)
+      // 하위 문서만 맞게 한 단계로 적는다.
+      match /{logCollection}/{logId} {
         allow read: if request.auth != null &&
           (get(/databases/$(database)/documents/essaySubmissions/$(id)).data.studentUid == request.auth.uid ||
             isAdmin() ||
