@@ -16,7 +16,7 @@ import AiGradingDialog from '../../components/grading/AiGradingDialog.jsx'
 import { sanitizePassageHtml } from '../../utils/sanitizeHtml.js'
 import { renderMathInElement } from '../../utils/mathExpression.js'
 import { groupMap } from '../../utils/questionTree.js'
-import { extraDeduction, gradableSections, gradeReason, hasRubricItems, isBlankAnswer, isCheckMode, isFilledRubric, isGradingEnabled, nextGrade, normalizeRubric, RUBRIC_MODES, totalOfScores, validChecks } from '../../utils/grading.js'
+import { extraDeduction, gradableSections, gradeReason, hasRubricItems, isBlankAnswer, isCheckMode, isFilledRubric, isGradingEnabled, maxTotal, nextGrade, normalizeRubric, RUBRIC_MODES, totalOfScores, validChecks } from '../../utils/grading.js'
 import { isAiGradable, loadSuggestions, storeSuggestions } from '../../utils/aiGrading.js'
 import { findUndoIndex, loadGradeHistory, storeGradeHistory } from '../../utils/gradeHistory.js'
 import { readRosterCache } from '../../utils/rosterCache.js'
@@ -25,6 +25,7 @@ import { resolveStudentIdentity, compareStudentIdentity } from '../../utils/stud
 const cardClass = 'rounded-2xl border border-gray-200 bg-white p-4'
 const secondaryBtn = 'rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-50 disabled:opacity-40'
 const gradeKey = (subId, secId) => `${subId}|${secId}`
+const MODE_KEY = 'essay-grade-by' // 'student'면 학생별 모드 — 이 브라우저에 기억
 
 function Key({ children }) {
   return <kbd className="inline-block min-w-[1.5rem] rounded border border-gray-300 bg-gray-50 px-1.5 text-center font-sans text-xs font-semibold text-gray-600">{children}</kbd>
@@ -64,6 +65,7 @@ function ScoreInput({ score, max, onCommit, onEnter }) {
 
 /**
  * 문항별 이어 채점 — 한 문항을 고르고 학생을 차례로 넘기며 채점한다. 누르는 즉시 저장한다.
+ * 학생별 모드: 한 학생의 답안 전체를 이어서 보며 문항을 차례로 채점한다(가설·해석·원인 분석을 이어 볼 때). ↑↓로 문항을 옮긴다.
  * 단축키: 0 만점, 1~9 기준, X 0점(같은 키를 다시 누르면 지움), −/+ 0.5점씩(직접 입력·감점), Enter 다음, ← 이전, → 건너뛰기,
  * A AI 제안대로, Z 보고 있는 학생의 채점 되돌리기.
  */
@@ -86,6 +88,7 @@ export default function GradingPage() {
   const [classFilter, setClassFilter] = useState('all')
   const [includeDrafts, setIncludeDrafts] = useState(false)
   const [showNames, setShowNames] = useState(false)
+  const [byStudent, setByStudent] = useState(() => { try { return localStorage.getItem(MODE_KEY) === 'student' } catch { return false } })
   const [editing, setEditing] = useState(false)
   const [savingRubric, setSavingRubric] = useState(false)
   const [saveError, setSaveError] = useState('')
@@ -98,6 +101,7 @@ export default function GradingPage() {
   const undoRef = useRef(null)
   if (!undoRef.current) undoRef.current = loadGradeHistory(assignmentId)
   const listRef = useRef(null)
+  const activeBlockRef = useRef(null)
 
   useEffect(() => {
     if (!user) return
@@ -205,6 +209,10 @@ export default function GradingPage() {
   const suggestion = current && sec ? suggestionOf(current.sub, sec.id) : null
   const pending = grade.score == null ? suggestion : null // 아직 확정하지 않은 제안
   const gradedCount = sectionId => list.filter(e => gradeOf(e.sub, sectionId).score != null).length
+  // 학생별 모드: 배점 있는 문항 중 채점한 수, 다음에 채점할 문항
+  const scoredSections = sections.filter(s => Number(s.maxScore) > 0)
+  const studentGraded = e => scoredSections.filter(s => gradeOf(e.sub, s.id).score != null).length
+  const firstUngradedSection = e => scoredSections.find(s => gradeOf(e.sub, s.id).score == null) || sections[0]
 
   async function store(entry, sectionId, next) {
     const { sub } = entry
@@ -261,14 +269,31 @@ export default function GradingPage() {
   function selectSection(id) {
     setSecId(id)
     setEditing(false)
-    setSubId(firstUngraded(id)?.sub.id || '')
+    // 학생별 모드는 같은 학생에 머문 채 문항만 옮긴다
+    if (!byStudent) setSubId(firstUngraded(id)?.sub.id || '')
   }
-  const nextSection = sections[sections.indexOf(sec) + 1]
+  function selectStudent(e) {
+    setSubId(e.sub.id)
+    if (byStudent) { setSecId(firstUngradedSection(e)?.id || secId); setEditing(false) }
+  }
+  function changeMode(student) {
+    setByStudent(student)
+    setEditing(false)
+    try { localStorage.setItem(MODE_KEY, student ? 'student' : 'question') } catch { /* 기억 못 해도 쓰는 데는 지장 없음 */ }
+    if (student && current) setSecId(firstUngradedSection(current)?.id || secId)
+  }
+  const secIndex = sections.indexOf(sec)
+  const nextSection = sections[secIndex + 1]
+  const prevSection = sections[secIndex - 1]
   const atEnd = position === list.length - 1
-  const goPrev = () => { if (position > 0) setSubId(list[position - 1].sub.id) }
-  const goNext = () => { if (!atEnd) setSubId(list[position + 1].sub.id) }
-  // Enter는 마지막 학생에서 다음 문항의 아직 채점하지 않은 학생으로 이어진다
-  const advance = () => { if (!atEnd) goNext(); else if (nextSection) selectSection(nextSection.id) }
+  const goPrev = () => { if (position > 0) selectStudent(list[position - 1]) }
+  const goNext = () => { if (!atEnd) selectStudent(list[position + 1]) }
+  // 문항별: 마지막 학생에서 다음 문항의 아직 채점하지 않은 학생으로. 학생별: 마지막 문항에서 다음 학생으로.
+  const advance = () => {
+    if (byStudent) { if (nextSection) selectSection(nextSection.id); else goNext() }
+    else if (!atEnd) goNext()
+    else if (nextSection) selectSection(nextSection.id)
+  }
 
   const keyHandler = useRef(null)
   keyHandler.current = e => {
@@ -286,12 +311,16 @@ export default function GradingPage() {
     else if (e.code === 'KeyZ') undo()
     else if (e.code === 'ArrowLeft') goPrev()
     else if (e.code === 'ArrowRight') goNext()
+    else if (byStudent && e.code === 'ArrowUp' && prevSection) selectSection(prevSection.id)
+    else if (byStudent && e.code === 'ArrowDown' && nextSection) selectSection(nextSection.id)
     else if (e.code === 'Enter' || e.code === 'NumpadEnter') {
       if (e.target.closest?.('button, a, summary')) return
       advance()
     } else return
     e.preventDefault()
   }
+  // 학생별 모드에서 채점 중인 문항이 화면 밖이면 보이게
+  useEffect(() => { if (byStudent) activeBlockRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }) }, [byStudent, secId, currentId])
   useEffect(() => {
     const onKey = e => keyHandler.current(e)
     window.addEventListener('keydown', onKey)
@@ -354,7 +383,7 @@ export default function GradingPage() {
       setSavingRubric(false)
     }
   }
-  async function changeMode(mode) {
+  async function changeRubricMode(mode) {
     const needsItems = hasRubricItems(mode) && !rubric[mode].length
     setEditing(false)
     if (await storeRubric({ mode })) setEditing(needsItems)
@@ -386,6 +415,22 @@ export default function GradingPage() {
       ...(answer?.groupInk?.items?.length ? {} : { groupId: null, groupLabel: '' })
     }]
   }
+  // 학생별 모드: 문항 하나의 답(공동 데이터면 모둠 표)
+  function answerBody(entry, s) {
+    if (s.type === 'dataset') return <TeamDataView design={dataDesign} place={placements[entry.sub.studentUid] || null} studentUid={entry.sub.studentUid} />
+    const a = entry.sub.sections?.[s.id]
+    const inked = a?.promptInk?.items?.length > 0 || a?.groupInk?.items?.length > 0
+    if (isBlankAnswer(s, a) && !inked) return <p className="rounded-lg border border-dashed border-gray-300 bg-gray-50 px-3 py-3 text-center text-sm text-gray-500">답을 작성하지 않았습니다</p>
+    return (
+      <AnnotatedAnswer
+        key={gradeKey(entry.sub.id, s.id)}
+        usesSections
+        template={{ ...template, sections: [{ ...s, heading: '', promptHtml: a?.promptInk?.items?.length ? s.promptHtml : '', ...(a?.groupInk?.items?.length ? {} : { groupId: null, groupLabel: '' }) }] }}
+        submission={entry.sub}
+        experimentResult={experimentOf(entry.sub.studentUid)}
+      />
+    )
+  }
   const currentKey = current && sec ? gradeKey(current.sub.id, sec.id) : ''
   const items = hasRubricItems(rubric.mode) ? rubric[rubric.mode] : []
   const pendingItems = pending?.checks.length ? `${rubric.mode === 'deductions' ? '감점' : '충족'}: ${items.filter(c => pending.checks.includes(c.id)).map(c => c.text).join(', ')}` : ''
@@ -399,6 +444,7 @@ export default function GradingPage() {
     for (const entry of blankUngraded) record(entry, { score: 0, checks: [] })
   }
   const blankCount = sec ? list.filter(isBlank).length : 0
+  const doneStudents = list.filter(e => studentGraded(e) === scoredSections.length).length
   const tone = on => (on ? 'border-red-400 bg-red-50 text-red-700' : 'border-gray-200 bg-white text-gray-700 hover:bg-gray-50')
   const bigClass = on => `flex items-center justify-center gap-2 rounded-xl border py-2.5 text-sm font-bold transition-colors disabled:opacity-40 ${tone(on)}`
 
@@ -408,6 +454,12 @@ export default function GradingPage() {
       {header}
       <main className="mx-auto max-w-7xl p-5">
         <div className="mb-4 flex flex-wrap items-center gap-2">
+          <div className="mr-1 flex rounded-full border border-gray-200 bg-white p-0.5 text-xs font-semibold" role="group" aria-label="채점 순서">
+            {[[false, '문항별'], [true, '학생별']].map(([v, label]) => (
+              <button key={label} onClick={() => changeMode(v)} aria-pressed={byStudent === v} title={v ? '한 학생의 답안 전체를 이어 보며 채점' : '한 문항을 여러 학생 차례로 채점'}
+                className={`rounded-full px-3 py-1 ${byStudent === v ? 'bg-gray-800 text-white' : 'text-gray-500 hover:text-gray-800'}`}>{label}</button>
+            ))}
+          </div>
           {sections.map(s => (
             <button
               key={s.id}
@@ -415,7 +467,7 @@ export default function GradingPage() {
               aria-pressed={s.id === secId}
               className={`rounded-full px-3 py-1.5 text-xs font-semibold ${s.id === secId ? 'bg-indigo-600 text-white' : 'border border-gray-200 bg-white text-gray-600 hover:bg-gray-50'}`}
             >
-              {s.heading || s.groupLabel || '섹션'} <span className="font-normal opacity-70">{gradedCount(s.id)}/{list.length}</span>
+              {s.heading || s.groupLabel || '섹션'} <span className="font-normal opacity-70">{byStudent ? (Number(s.maxScore) > 0 ? `${s.maxScore}점` : '') : `${gradedCount(s.id)}/${list.length}`}</span>
             </button>
           ))}
           <div className="ml-auto flex flex-wrap items-center gap-3 text-xs text-gray-600">
@@ -458,14 +510,34 @@ export default function GradingPage() {
           <div className="grid items-start gap-5 lg:grid-cols-[210px_minmax(0,1fr)_300px]">
             <section aria-label="학생" className="lg:sticky lg:top-20">
               <div className="h-1.5 overflow-hidden rounded-full bg-gray-200">
-                <div className="h-full bg-red-500 transition-all" style={{ width: `${(done / list.length) * 100}%` }} />
+                <div className="h-full bg-red-500 transition-all" style={{ width: `${((byStudent ? doneStudents : done) / list.length) * 100}%` }} />
               </div>
-              <p className="mb-2 mt-1 text-xs text-gray-500">{done === list.length ? '이 문항을 모두 채점했어요' : `${list.length - done}명 남음`}{blankCount > 0 && ` · 답 없음 ${blankCount}명`}</p>
-              {blankUngraded.length > 0 && (
+              {byStudent
+                ? <p className="mb-2 mt-1 text-xs text-gray-500">{doneStudents === list.length ? '모든 학생을 다 채점했어요' : `${list.length - doneStudents}명 남음`}</p>
+                : <p className="mb-2 mt-1 text-xs text-gray-500">{done === list.length ? '이 문항을 모두 채점했어요' : `${list.length - done}명 남음`}{blankCount > 0 && ` · 답 없음 ${blankCount}명`}</p>}
+              {!byStudent && blankUngraded.length > 0 && (
                 <button onClick={zeroBlanks} className="mb-2 w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50">답 없음 {blankUngraded.length}명 모두 0점</button>
               )}
               <div ref={listRef} className="grid max-h-[65vh] grid-cols-2 gap-1.5 overflow-y-auto p-0.5 lg:grid-cols-1">
-                {list.map(e => {
+                {byStudent && list.map(e => {
+                  const n = studentGraded(e)
+                  const active = e === current
+                  const sum = totalOfScores(sections.map(s => gradeOf(e.sub, s.id).score))
+                  return (
+                    <button
+                      key={e.sub.id}
+                      onClick={() => selectStudent(e)}
+                      aria-current={active}
+                      className={`flex h-10 items-center justify-between gap-2 rounded-xl border bg-white px-3 text-sm ${active ? 'border-indigo-600 font-bold text-indigo-700 ring-1 ring-indigo-600' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
+                    >
+                      <span className="mr-auto truncate">{showNames ? `${e.studentNo} ${e.name || '(이름 없음)'}` : e.code}</span>
+                      {n === scoredSections.length
+                        ? <b className="shrink-0 tabular-nums text-red-600">{sum}점</b>
+                        : <span className={`shrink-0 text-[11px] tabular-nums ${n ? 'text-amber-600' : 'text-gray-400'}`}>{n}/{scoredSections.length}</span>}
+                    </button>
+                  )
+                })}
+                {!byStudent && list.map(e => {
                   const score = gradeOf(e.sub, sec.id).score
                   const hint = score == null ? suggestionOf(e.sub, sec.id) : null
                   const active = e === current
@@ -500,6 +572,58 @@ export default function GradingPage() {
               )}
             </section>
 
+            {byStudent ? (
+            <section className={`${cardClass} sm:p-6`}>
+              <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2 border-b border-gray-200 pb-3">
+                <h2 className="text-sm font-bold text-indigo-700">{showNames ? `${current.studentNo} ${current.name || '(이름 없음)'}` : current.code} 답안 전체</h2>
+                <span className="text-xs tabular-nums text-gray-500">채점 {studentGraded(current)}/{scoredSections.length} · 합계 <b className="text-red-600">{totalOfScores(sections.map(s => gradeOf(current.sub, s.id).score)) ?? 0}</b> / {maxTotal(template)}점</span>
+              </div>
+              <div className="space-y-3">
+                {sections.map((s, i) => {
+                  const on = s.id === secId
+                  const m = Number(s.maxScore) || 0
+                  const g = gradeOf(current.sub, s.id)
+                  const hint = g.score == null ? suggestionOf(current.sub, s.id) : null
+                  const groupKey = s.groupId || s.groupLabel
+                  const showGroup = groupKey && groupKey !== (sections[i - 1]?.groupId || sections[i - 1]?.groupLabel)
+                  return (
+                    <React.Fragment key={s.id}>
+                      {showGroup && <h3 className="pt-2 text-xs font-bold text-gray-500">{s.groupLabel || groupMap(template).get(s.groupId)?.label}</h3>}
+                      <div
+                        ref={on ? activeBlockRef : null}
+                        onClick={() => { if (!on) selectSection(s.id) }}
+                        className={`scroll-mt-24 rounded-xl border p-4 transition-colors ${on ? 'border-indigo-500 ring-1 ring-indigo-500' : 'cursor-pointer border-gray-200 hover:border-gray-300'}`}
+                      >
+                        <div className="mb-2 flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className={`text-sm font-bold ${on ? 'text-indigo-700' : 'text-gray-800'}`}>{s.heading || s.groupLabel || '섹션'}{m > 0 && <span className="ml-1.5 text-xs font-medium text-gray-400">{m}점</span>}</p>
+                            {on && s.guidance && <p className="mt-0.5 whitespace-pre-wrap text-xs text-gray-500">{s.guidance}</p>}
+                          </div>
+                          {m > 0 && (
+                            <span className="flex shrink-0 items-center gap-1.5 text-sm tabular-nums">
+                              <RedMark score={hint ? hint.score : g.score} pencil={Boolean(hint)} max={m} seed={gradeKey(current.sub.id, s.id)} size={30} />
+                              <b className={g.score == null ? 'text-gray-300' : 'text-red-600'}>{g.score ?? (hint ? `${hint.score}?` : '—')}</b>
+                            </span>
+                          )}
+                        </div>
+                        {on && s.promptHtml && (
+                          <details className="mb-2 rounded-lg border border-gray-100 bg-gray-50 px-3 py-2 text-xs text-gray-500">
+                            <summary className="cursor-pointer select-none">문항 보기</summary>
+                            <div className="mt-2"><QuestionText html={s.promptHtml} /></div>
+                          </details>
+                        )}
+                        {answerBody(current, s)}
+                      </div>
+                    </React.Fragment>
+                  )
+                })}
+              </div>
+              <div className="mt-5 flex justify-between gap-2">
+                <button onClick={goPrev} disabled={position <= 0} className={secondaryBtn}>← 이전 학생</button>
+                <button onClick={advance} disabled={atEnd && !nextSection} className={secondaryBtn}>{nextSection ? '다음 문항 ↓' : '다음 학생 →'}</button>
+              </div>
+            </section>
+            ) : (
             <section className={`${cardClass} sm:p-6`}>
               <div className="mb-5 border-b border-gray-200 pb-4">
                 <h2 className="mb-1 text-sm font-bold text-indigo-700">
@@ -544,10 +668,11 @@ export default function GradingPage() {
                 <button onClick={advance} disabled={atEnd && !nextSection} className={secondaryBtn}>{atEnd && nextSection ? '다음 문항 →' : '다음 학생 →'}</button>
               </div>
             </section>
+            )}
 
             <aside className="space-y-4 lg:sticky lg:top-20">
               <div className={`${cardClass} space-y-2`}>
-                <h2 className="text-sm font-bold text-gray-700">{showNames ? current.name || current.code : current.code} 채점</h2>
+                <h2 className="text-sm font-bold text-gray-700">{showNames ? current.name || current.code : current.code} 채점{byStudent && <span className="ml-1.5 font-medium text-indigo-600">· {sec.heading || sec.groupLabel || '섹션'}</span>}</h2>
                 {suggestion && (pending ? (
                   <button onClick={acceptSuggestion} className="flex w-full items-start gap-2 rounded-xl border-2 border-dashed border-gray-300 bg-gray-50 px-3 py-2 text-left text-sm text-gray-700 transition-colors hover:bg-gray-100">
                     <Key>A</Key>
@@ -596,7 +721,7 @@ export default function GradingPage() {
                   <p className="text-xs text-red-600">채점 기준을 불러오지 못했습니다. 점수 직접 입력은 쓸 수 있습니다.</p>
                 ) : (
                   <>
-                    <select value={rubric.mode} disabled={savingRubric} onChange={e => { changeMode(e.target.value); e.target.blur() }} className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm" aria-label="채점 방식">
+                    <select value={rubric.mode} disabled={savingRubric} onChange={e => { changeRubricMode(e.target.value); e.target.blur() }} className="w-full rounded-xl border border-gray-200 bg-white px-3 py-2 text-sm" aria-label="채점 방식">
                       {Object.entries(RUBRIC_MODES).map(([id, m]) => <option key={id} value={id}>{m.label}</option>)}
                     </select>
                     <p className="text-xs text-gray-400">{RUBRIC_MODES[rubric.mode].help}</p>
@@ -646,8 +771,9 @@ export default function GradingPage() {
                 <span><Key>1</Key> ~ <Key>9</Key></span><span>기준에 따른 점수</span>
                 <span><Key>−</Key> <Key>+</Key></span><span>0.5점씩 빼기 / 더하기</span>
                 <span><Key>X</Key></span><span>0점, 한 번 더 누르면 지움</span>
-                <span><Key>Enter</Key></span><span>다음 학생</span>
-                <span><Key>←</Key> <Key>→</Key></span><span>이전 학생 / 건너뛰기</span>
+                <span><Key>Enter</Key></span><span>{byStudent ? '다음 문항 (마지막이면 다음 학생)' : '다음 학생'}</span>
+                <span><Key>←</Key> <Key>→</Key></span><span>이전 학생 / {byStudent ? '다음 학생' : '건너뛰기'}</span>
+                {byStudent && <><span><Key>↑</Key> <Key>↓</Key></span><span>이전 문항 / 다음 문항</span></>}
                 <span><Key>A</Key></span><span>AI 제안대로</span>
                 <span><Key>Z</Key></span><span>이 학생 채점 되돌리기</span>
               </div>
