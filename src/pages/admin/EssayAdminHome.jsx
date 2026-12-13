@@ -77,11 +77,12 @@ export default function EssayAdminHome() {
         </section>
 
         {/* 자료 관리 — 예전엔 머리말의 색색 테두리 버튼이었다 */}
-        <section className="grid gap-3 sm:grid-cols-3">
+        <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {[
             { to: '/admin/question-sets', icon: '📝', title: '서술형 문항', desc: '문항·하위 문항·배점·그림 위 표시' },
             { to: '/admin/templates', icon: '📋', title: '보고서 양식', desc: '항목별로 나눠 쓰는 보고서 틀' },
             { to: '/admin/passages', icon: '📄', title: '지문', desc: '읽고 답하는 글·자료' },
+            { to: '/admin/classes', icon: '🏫', title: '반', desc: 'Classroom 반 명단·학년도' },
           ].map(m => (
             <button
               key={m.to}

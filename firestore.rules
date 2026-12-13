@@ -116,6 +116,16 @@ service cloud.firestore {
         (isAdmin() || (isTeacher() && resource.data.teacherUid == request.auth.uid));
     }
 
+    // 반(services/classes.js) — 교사의 반 이름·학년도·Classroom 수업·명단(학생 이메일). 학생 이메일이 있어 교사 본인만.
+    // 교사는 where('teacherUid','==',본인uid) 쿼리로만 목록을 본다.
+    match /essayClasses/{id} {
+      allow get, list: if request.auth != null && (isAdmin() || (isTeacher() && resource.data.teacherUid == request.auth.uid));
+      allow create: if request.auth != null && isTeacher() && request.resource.data.teacherUid == request.auth.uid;
+      allow update: if request.auth != null && isTeacher() &&
+        resource.data.teacherUid == request.auth.uid && request.resource.data.teacherUid == request.auth.uid;
+      allow delete: if request.auth != null && (isAdmin() || (isTeacher() && resource.data.teacherUid == request.auth.uid));
+    }
+
     // 문항 세트의 모범답안·채점 기준(services/rubrics.js) — 문서 ID는 문항 세트 ID. 시험 전부터 저장돼 있고
     // reportTemplates는 학생도 읽을 수 있어서 따로 둔다. 그 세트를 만든 교사만 읽고 쓴다. list는 막는다.
     match /questionRubrics/{id} {

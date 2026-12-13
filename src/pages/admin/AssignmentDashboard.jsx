@@ -32,6 +32,9 @@ import MergeSubmissionDialog from '../../components/dashboard/MergeSubmissionDia
 import ClassroomGradeDialog from '../../components/dashboard/ClassroomGradeDialog.jsx'
 import { buildUnmerge } from '../../utils/mergeSubmissions.js'
 import { readRosterCache, writeRosterCache } from '../../utils/rosterCache.js'
+import { loadAssignmentClassRoster, syncClassesFromRoster } from '../../services/classes.js'
+import { membersFromStudents } from '../../utils/classRoster.js'
+import { schoolYearOf, termOf } from '../../utils/schoolYear.js'
 
 /** handlePublishToClassroom과 반드시 같은 문구를 써야 한다 — "설명 동기화" 버튼이
  * 이미 게시된 과제를 이 문구로 덮어쓰기 때문. */
@@ -114,6 +117,8 @@ export default function AssignmentDashboard() {
   const [roster, setRoster] = useState(() => readRosterCache(assignmentId)?.roster || null)
   const [rosterLoadedAt, setRosterLoadedAt] = useState(() => readRosterCache(assignmentId)?.loadedAt || null)
   const [loadingRoster, setLoadingRoster] = useState(false)
+  const [rosterFromClass, setRosterFromClass] = useState(false) // 명단을 반 관리(서버)에서 가져왔는지
+  const [classSyncNote, setClassSyncNote] = useState('')
   const [groupFilter, setGroupFilter] = useState('all') // 'all' | courseId | UNMATCHED_FILTER | ABSENT_FILTER
   const [highlightSubId, setHighlightSubId] = useState(null) // 이탈 알림에서 고른 학생 행 강조
   const [selectedAbsent, setSelectedAbsent] = useState([]) // 추가 응시를 열어줄 미참여 학생 이메일
@@ -145,6 +150,16 @@ export default function AssignmentDashboard() {
         if (c.studentCount != null) initialCounts[c.courseId] = { count: c.studentCount, updatedAt: c.studentCountUpdatedAt }
       }
       setClassroomCounts(initialCounts)
+      // 반 관리에 이 배정의 수업 반이 모두 있으면 그 명단을 쓴다(다른 PC에서도 Classroom 로그인 없이)
+      const courseIds = getAssignmentClassrooms(a).map(c => c.courseId)
+      if (a && courseIds.length) {
+        loadAssignmentClassRoster(user.uid, a, courseIds).then(found => {
+          if (!found) return
+          setRoster(found.roster)
+          setRosterLoadedAt(found.loadedAt || null)
+          setRosterFromClass(true)
+        }).catch(err => console.warn('반 명단을 못 불러옴:', err))
+      }
       if (a?.passageId) setPassage(await getPassage(a.passageId))
       if ((a?.responseType === 'structured' || a?.responseType === 'essay_calculator') && a.templateId) setTemplate(await getTemplate(a.templateId))
       unsub = subscribeSubmissions(assignmentId, (data, excluded) => { setSubmissions(data); setExcludedSubs(excluded); setLoading(false) }, user.uid)
@@ -632,8 +647,10 @@ export default function AssignmentDashboard() {
       if (!isClassroomConnected() || !hasEmailScope()) await signInToClassroom()
       const map = {}
       let fetched = 0
+      const perCourse = []
       for (const c of classrooms) {
         const students = await listCourseStudents(c.courseId)
+        perCourse.push({ courseId: c.courseId, courseName: c.courseName || '', members: membersFromStudents(students) })
         fetched += students.length
         for (const s of students) {
           if (s.email) map[s.email] = { courseId: c.courseId, name: s.name }
@@ -649,6 +666,15 @@ export default function AssignmentDashboard() {
       setRoster(map)
       setRosterLoadedAt(loadedAt)
       writeRosterCache(assignmentId, { roster: map, loadedAt })
+      setRosterFromClass(true)
+      // 반 관리의 명단도 같이 새로 고친다(없는 수업은 반을 만든다) — 실패해도 이 화면 명단은 그대로
+      try {
+        const { updated, created } = await syncClassesFromRoster(user.uid, perCourse, { year: schoolYearOf(), term: termOf() })
+        setClassSyncNote(created ? `반 ${created}개를 새로 만들었어요(반 관리)` : updated ? '반 명단도 새로 고쳤어요' : '')
+      } catch (err) {
+        console.error('반 명단 저장 실패:', err)
+        setClassSyncNote('반 명단 저장은 실패했어요(이 기기에는 저장됨)')
+      }
     } catch (err) {
       console.error('명단 조회 실패:', err)
       setClassroomError(getClassroomErrorMessage(err, '명단 조회'))
@@ -1155,7 +1181,8 @@ export default function AssignmentDashboard() {
                   </button>
                   {rosterLoadedAt && (
                     <p className="mt-1 text-[11px] text-gray-400">
-                      명단 {Object.keys(roster || {}).length}명 · {formatTime(rosterLoadedAt)} 불러옴 (이 기기에 저장됨)
+                      명단 {Object.keys(roster || {}).length}명 · {formatTime(rosterLoadedAt)} 불러옴 {rosterFromClass ? '(반 관리에 저장됨 — 다른 PC에서도 보여요)' : '(이 기기에 저장됨)'}
+                      {classSyncNote && <span className="block text-emerald-700">{classSyncNote}</span>}
                     </p>
                   )}
                 </div>

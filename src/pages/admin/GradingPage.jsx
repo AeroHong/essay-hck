@@ -20,6 +20,7 @@ import { extraDeduction, gradableSections, gradeReason, hasRubricItems, isBlankA
 import { isAiGradable, loadSuggestions, storeSuggestions } from '../../utils/aiGrading.js'
 import { findUndoIndex, loadGradeHistory, storeGradeHistory } from '../../utils/gradeHistory.js'
 import { readRosterCache } from '../../utils/rosterCache.js'
+import { loadAssignmentClassRoster } from '../../services/classes.js'
 import { resolveStudentIdentity, compareStudentIdentity } from '../../utils/studentIdentity.js'
 
 const cardClass = 'rounded-2xl border border-gray-200 bg-white p-4'
@@ -139,6 +140,18 @@ export default function GradingPage() {
     return () => { cancelled = true; unsubs.forEach(u => u()) }
   }, [assignmentId, user])
 
+  // 명단 — 이 기기에 저장된 것부터, 반 관리에 반이 있으면 그 명단으로(다른 PC에서도)
+  const [roster, setRoster] = useState(() => readRosterCache(assignmentId)?.roster || null)
+  useEffect(() => {
+    const courseIds = getAssignmentClassrooms(assignment).map(c => c.courseId)
+    if (!assignment || !user || !courseIds.length) return
+    let alive = true
+    loadAssignmentClassRoster(user.uid, assignment, courseIds)
+      .then(found => { if (alive && found) setRoster(found.roster) })
+      .catch(err => console.warn('반 명단을 못 불러옴:', err))
+    return () => { alive = false }
+  }, [assignment?.id, user]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const teamStudents = useMemo(() => (submissions || []).map(s => ({ uid: s.studentUid, email: s.studentEmail, name: s.studentName })), [submissions])
   const dataDesign = assignment?.dataCollection?.design || null
   const { placements } = useDataPlacements(assignmentId, Boolean(dataDesign), teamStudents)
@@ -147,7 +160,6 @@ export default function GradingPage() {
 
   // 학번 순 전체 목록. 번호(S01…)는 필터를 바꿔도 그대로다.
   const entries = useMemo(() => {
-    const roster = readRosterCache(assignmentId)?.roster || null
     const courseNames = Object.fromEntries(getAssignmentClassrooms(assignment).map(c => [c.courseId, c.courseName || '']))
     return (submissions || []).map(sub => {
       const member = roster?.[(sub.rosterEmail || sub.studentEmail || '').toLowerCase()]
@@ -157,13 +169,12 @@ export default function GradingPage() {
         className: sub.studentClass ? `${sub.studentClass}반` : (member ? courseNames[member.courseId] || '' : '')
       }
     }).sort(compareStudentIdentity).map((e, i) => ({ ...e, code: `S${String(i + 1).padStart(2, '0')}` }))
-  }, [submissions, assignment, assignmentId])
+  }, [submissions, assignment, roster])
   const classNames = useMemo(() => [...new Set(entries.map(e => e.className).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ko')), [entries])
   const allNames = useMemo(() => entries.map(e => e.name).filter(Boolean), [entries])
   const draftCount = entries.filter(e => e.sub.status !== 'submitted').length
   // 채점할 답안이 없는 학생(작성 중·미참여)도 빠진 줄 모르고 지나가지 않게 목록 아래에 따로 보여 준다
   const absent = useMemo(() => {
-    const roster = readRosterCache(assignmentId)?.roster
     // 대기실 배정은 시작 전이면 아무도 제출물이 없으므로 미참여로 보지 않는다(AssignmentDashboard와 같은 기준)
     const started = !assignment?.waitingRoomEnabled || assignment.examStartedAt || assignment.makeupEmails?.length
     if (!roster || !submissions || !started) return []
@@ -178,7 +189,7 @@ export default function GradingPage() {
     return Object.entries(roster).filter(([email]) => !joined.has(email))
       .map(([email, info]) => ({ email, ...resolveStudentIdentity(info.name || email), className: classOf(info.courseId) }))
       .sort(compareStudentIdentity)
-  }, [submissions, entries, assignment, assignmentId])
+  }, [submissions, entries, assignment, roster])
   const inClass = e => classFilter === 'all' || e.className === classFilter
   const notSubmitted = [
     ...(includeDrafts ? [] : entries.filter(e => e.sub.status !== 'submitted' && inClass(e)).map(e => ({ key: e.sub.id, label: showNames ? `${e.studentNo} ${e.name || '(이름 없음)'}` : e.code, state: '미제출' }))),

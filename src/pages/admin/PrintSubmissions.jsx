@@ -11,6 +11,7 @@ import { linkifyText } from '../../utils/linkifyText.js'
 import { renderMathInElement } from '../../utils/mathExpression.js'
 import { finalTotal, isGradingEnabled } from '../../utils/grading.js'
 import { readRosterCache } from '../../utils/rosterCache.js'
+import { loadAssignmentClassRoster } from '../../services/classes.js'
 import { resolveStudentIdentity, compareStudentIdentity } from '../../utils/studentIdentity.js'
 
 /**
@@ -76,7 +77,16 @@ export default function PrintSubmissions() {
 
   const usesSections = assignment?.responseType === 'structured' || assignment?.responseType === 'essay_calculator'
   const isGradable = isGradingEnabled(assignment)
-  const roster = useMemo(() => readRosterCache(assignmentId)?.roster || null, [assignmentId])
+  const [roster, setRoster] = useState(() => readRosterCache(assignmentId)?.roster || null)
+  useEffect(() => {
+    const courseIds = getAssignmentClassrooms(assignment).map(c => c.courseId)
+    if (!assignment || !user || !courseIds.length) return
+    let alive = true
+    loadAssignmentClassRoster(user.uid, assignment, courseIds)
+      .then(found => { if (alive && found) setRoster(found.roster) })
+      .catch(err => console.warn('반 명단을 못 불러옴:', err))
+    return () => { alive = false }
+  }, [assignment?.id, user]) // eslint-disable-line react-hooks/exhaustive-deps
   const courseNames = useMemo(
     () => Object.fromEntries(getAssignmentClassrooms(assignment).map(c => [c.courseId, c.courseName || ''])),
     [assignment]
