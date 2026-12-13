@@ -45,14 +45,16 @@ function saveBlob(blob, filename) {
  * @param {{title:string, template:object, sections:Array<object>, rubrics:object, notesLocked:boolean, entries:Array<object>, allNames:string[],
  *   isWaiting:(entry:object, sectionId:string)=>boolean, onSaveNote:(sectionId:string, note:string)=>Promise<boolean>,
  *   onImport:(suggestions:object)=>void, onClose:()=>void, design?:object|null, placements?:object, experimentOf?:(uid:string)=>object|null}} props
+ *   showNames면 학생 고르기에 이름도, currentSubId는 채점 화면에서 보고 있던 학생(학생 고르기 맨 위)
  *   design·placements는 공동 데이터 설계와 학생 uid → {set, team}, experimentOf는 그 학생의 실험 결과(개인 또는 모둠)
  *   notesLocked는 기준을 못 불러와 저장하면 덮어쓸 수 있을 때, entries는 채점 목록에 보이는 학생, isWaiting은 점수도 제안도 아직 없는 답안인지
  */
-export default function AiGradingDialog({ title, template, sections, rubrics, notesLocked, entries, allNames, isWaiting, onSaveNote, onImport, onClose, design = null, placements = {}, experimentOf = () => null }) {
+export default function AiGradingDialog({ title, template, sections, rubrics, notesLocked, entries, allNames, isWaiting, onSaveNote, onImport, onClose, design = null, placements = {}, experimentOf = () => null, showNames = false, currentSubId = '' }) {
   const dialogRef = useRef(null)
   const promptRef = useRef(null)
   const [excluded, setExcluded] = useState(() => new Set())
   const [onlyWaiting, setOnlyWaiting] = useState(true)
+  const [oneStudent, setOneStudent] = useState('') // 학생 한 명만 보낼 때 그 제출물 id — 이미 채점한 답안도 보낸다
   const [partSize, setPartSize] = useState(30)
   const [part, setPart] = useState(0)
   const [notes, setNotes] = useState(() => Object.fromEntries(sections.map(s => [s.id, normalizeRubric(rubrics[s.id]).aiNote])))
@@ -125,7 +127,8 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
   })), [questions, entries, rubrics, allNames, sourceOf])
 
   const waiting = targets.filter(t => t.text && isWaiting(t.entry, t.sectionId))
-  const pool = (onlyWaiting ? waiting : targets.filter(t => t.text)).filter(t => !excluded.has(t.sectionId))
+  const candidates = oneStudent ? targets.filter(t => t.text && t.subId === oneStudent) : onlyWaiting ? waiting : targets.filter(t => t.text)
+  const pool = candidates.filter(t => !excluded.has(t.sectionId))
   // 학생 단위로 나눠야 한 학생의 문항들이 같은 파일에 들어간다
   const students = [...new Set(pool.map(t => t.subId))]
   const size = partSize || Math.max(1, students.length)
@@ -218,7 +221,8 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
       setPart(0)
       setMessage('')
     }
-    const left = waiting.filter(t => !parsed.suggestions[t.sectionId]?.[t.subId])
+    // 한 학생만 보냈으면 그 학생 답만 보고 닫는다
+    const left = (oneStudent ? candidates : waiting).filter(t => !parsed.suggestions[t.sectionId]?.[t.subId])
     if (parsed.count && !left.length && !parsed.problems.length && !parsed.unknown) {
       dialogRef.current?.close()
       return
@@ -243,8 +247,8 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
           {questions.map(q => {
             const id = q.section.id
             const rubric = normalizeRubric(rubrics[id])
-            const count = (onlyWaiting ? waiting : targets.filter(t => t.text)).filter(t => t.sectionId === id).length
-            const blanks = targets.filter(t => t.sectionId === id && !t.text).map(t => t.entry.code)
+            const count = candidates.filter(t => t.sectionId === id).length
+            const blanks = targets.filter(t => t.sectionId === id && !t.text && (!oneStudent || t.subId === oneStudent)).map(t => t.entry.code)
             const vague = rubric.mode === 'num' || (rubric.mode !== 'ox' && !rubric[rubric.mode].length)
             return (
               <li key={id} className="grid gap-x-3 gap-y-1.5 px-3 py-2 sm:grid-cols-[200px_1fr] sm:items-center">
@@ -282,6 +286,16 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
             </label>
           )}
           <label className="flex items-center gap-1.5">
+            학생
+            <select value={oneStudent} onChange={e => { setOneStudent(e.target.value); setPart(0); setMessage('') }} className="max-w-[12rem] rounded-lg border border-gray-200 bg-white px-2 py-1" aria-label="보낼 학생">
+              <option value="">모든 학생</option>
+              {[...entries].sort((a, b) => Number(b.sub.id === currentSubId) - Number(a.sub.id === currentSubId)).map(e => (
+                <option key={e.sub.id} value={e.sub.id}>{e.code}{showNames && e.name ? ` ${e.name}` : ''}{e.sub.id === currentSubId ? ' (보고 있는 학생)' : ''}</option>
+              ))}
+            </select>
+          </label>
+          {!oneStudent && <>
+          <label className="flex items-center gap-1.5">
             <input type="checkbox" checked={onlyWaiting} onChange={e => { setOnlyWaiting(e.target.checked); setPart(0) }} />
             점수도 제안도 없는 답안만
           </label>
@@ -291,6 +305,8 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
               {PART_SIZES.map(n => <option key={n} value={n}>{n ? `${n}명씩` : '전체'}</option>)}
             </select>
           </label>
+          </>}
+          {oneStudent && <span className="text-gray-500">이미 채점한 답안도 함께 보냅니다(점수는 바뀌지 않고 제안만 들어와요).</span>}
           {partCount > 1 && Array.from({ length: partCount }, (_, i) => (
             <button key={i} type="button" onClick={() => { setPart(i); setMessage('') }} aria-pressed={i === partIndex}
               className={`rounded-full px-3 py-1 font-semibold ${i === partIndex ? 'bg-indigo-600 text-white' : 'border border-gray-200 bg-white text-gray-600 hover:bg-gray-50'}`}>
@@ -334,7 +350,7 @@ export default function AiGradingDialog({ title, template, sections, rubrics, no
             {result.problems.map(p => <p key={p}>{p}</p>)}
             {result.unknown > 0 && <p>{result.unknown}줄은 지금 목록에 없는 번호입니다. 다른 평가의 답이거나, 반 고르기로 가려진 학생일 수 있습니다.</p>}
             {!result.count && !result.problems.length && !result.unknown && <p>학생 번호(예: {targets[0]?.code})가 들어 있는 줄을 찾지 못했습니다.</p>}
-            {result.count > 0 && waiting.length > 0 && (
+            {result.count > 0 && !oneStudent && waiting.length > 0 && (
               <>
                 <p>아직 제안이 없는 답안이 {waiting.length}개 남았습니다. 위의 ①은 이제 남은 답안만 보냅니다.</p>
                 {questions.map(q => {

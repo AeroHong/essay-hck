@@ -797,6 +797,8 @@ export default function GradingPage() {
           design={dataDesign}
           placements={placements}
           experimentOf={experimentOf}
+          showNames={showNames}
+          currentSubId={current?.sub.id || ''}
         />
       )}
     </div>
