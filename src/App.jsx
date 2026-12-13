@@ -257,6 +257,7 @@ export default function App() {
           <Route path="/admin/assignments/:assignmentId/student/:uid" element={<RequireTeacherOnly><ReplayView /></RequireTeacherOnly>} />
           <Route path="/admin/classes" element={<RequireTeacherOnly><ClassesPage /></RequireTeacherOnly>} />
           <Route path="/admin/classes/:classId/grades" element={<RequireTeacherOnly><ClassGradebookPage /></RequireTeacherOnly>} />
+          <Route path="/admin/gradebook" element={<RequireTeacherOnly><ClassGradebookPage /></RequireTeacherOnly>} />
           <Route path="/admin/templates" element={<RequireTeacherOnly><TemplateList /></RequireTeacherOnly>} />
           <Route path="/admin/templates/new" element={<RequireTeacherOnly><TemplateEditor /></RequireTeacherOnly>} />
           <Route path="/admin/templates/:templateId/edit" element={<RequireTeacherOnly><TemplateEditor /></RequireTeacherOnly>} />

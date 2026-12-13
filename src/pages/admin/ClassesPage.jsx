@@ -35,6 +35,7 @@ export default function ClassesPage() {
   const [importTerm, setImportTerm] = useState(() => termOf())
   const [openMembers, setOpenMembers] = useState(null) // 명단을 펼친 반 id
   const [showArchived, setShowArchived] = useState(false)
+  const [selected, setSelected] = useState([]) // 합쳐 볼 반 id
 
   async function reload() {
     const [cls, as] = await Promise.all([listClasses(user.uid), listAssignments(user.uid)])
@@ -133,8 +134,10 @@ export default function ClassesPage() {
       .sort(compareStudentIdentity)
     const linked = assignmentsOfClass(cls, assignments, getAssignmentClassrooms)
     return (
-      <div className={`rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 ${cls.archived ? 'opacity-70' : ''}`}>
+      <div className={`rounded-2xl bg-white p-5 shadow-sm ring-1 ${selected.includes(cls.id) ? 'ring-2 ring-indigo-400' : 'ring-slate-200'} ${cls.archived ? 'opacity-70' : ''}`}>
         <div className="flex flex-wrap items-start gap-2">
+          <input type="checkbox" className="mt-1 h-4 w-4" aria-label={`${cls.name} 합쳐 보기에 넣기`} title="여러 반 합쳐 보기에 넣기"
+            checked={selected.includes(cls.id)} onChange={e => setSelected(s => (e.target.checked ? [...s, cls.id] : s.filter(x => x !== cls.id)))} />
           <div className="min-w-0 flex-1">
             <h3 className="break-keep font-bold text-slate-900">{cls.name}</h3>
             <p className="mt-0.5 text-xs text-slate-500">
@@ -224,6 +227,14 @@ export default function ClassesPage() {
             </button>
           ))}
           {busy && <span className="ml-2 text-sm text-slate-500">{busy} 중…</span>}
+          <div className="ml-auto flex items-center gap-2">
+            <span className="text-xs text-slate-500">{selected.length ? `${selected.length}개 반 고름` : '반 카드의 체크로 여러 반을 골라 합쳐 볼 수 있어요'}</span>
+            {selected.length > 0 && <button onClick={() => setSelected([])} className="text-xs text-slate-400 underline">선택 해제</button>}
+            <button disabled={selected.length < 2} onClick={() => navigate(`/admin/gradebook?classes=${selected.join(',')}`)}
+              className="rounded-xl bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-40">
+              📊 합쳐 보기
+            </button>
+          </div>
         </div>
 
         {error && <div role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
@@ -276,7 +287,7 @@ export default function ClassesPage() {
         ) : (
           <>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {active.map(c => <ClassCard key={c.id} cls={c} />)}
+              {active.map(c => <React.Fragment key={c.id}>{ClassCard({ cls: c })}</React.Fragment>)}
             </div>
             {archived.length > 0 && (
               <div>
@@ -285,7 +296,7 @@ export default function ClassesPage() {
                 </button>
                 {showArchived && (
                   <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                    {archived.map(c => <ClassCard key={c.id} cls={c} />)}
+                    {archived.map(c => <React.Fragment key={c.id}>{ClassCard({ cls: c })}</React.Fragment>)}
                   </div>
                 )}
               </div>

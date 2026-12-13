@@ -92,7 +92,7 @@ export function planNeisFill(neis, book, mapping) {
       if (i == null) continue
       const cell = r.cells[i]
       if (cell.state !== CELL.done && cell.state !== CELL.absentScored) {
-        blanks.push({ name: st.name, area: area.name, reason: { partial: '채점 중', draft: '미제출', absent: '미참여' }[cell.state] })
+        blanks.push({ name: st.name, area: area.name, reason: { partial: '채점 중', draft: '미제출', absent: '미참여', na: '해당 없음' }[cell.state] })
         continue
       }
       const colMax = book.columns[i].max
