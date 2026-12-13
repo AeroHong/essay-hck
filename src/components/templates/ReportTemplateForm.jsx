@@ -169,6 +169,10 @@ export default function ReportTemplateForm({ form, setForm, descriptionAction = 
   const inputClass = 'w-full border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-300'
   const labelClass = 'block text-xs font-bold text-gray-600 mb-1.5'
   const groups = toGroups(form.sections)
+  // 배점 합계 — 칸에 적는 대로 바로 보이게. 숫자가 아닌 칸은 0으로 친다(저장할 때도 숫자만 남음)
+  const scoreOf = sec => (Number(sec.maxScore) > 0 ? Number(sec.maxScore) : 0)
+  const totalScore = form.sections.reduce((sum, sec) => sum + scoreOf(sec), 0)
+  const scoredCount = form.sections.filter(sec => scoreOf(sec) > 0).length
 
   return (
     <div className="space-y-6">
@@ -202,6 +206,11 @@ export default function ReportTemplateForm({ form, setForm, descriptionAction = 
                     onChange={e => setGroupLabel(g.key, e.target.value)}
                     placeholder="그룹 라벨 (선택, 예: Ⅲ. 분석 — 비우면 큰 제목 없이 표시)"
                   />
+                  {totalScore > 0 && (
+                    <span className="flex-shrink-0 whitespace-nowrap text-xs font-semibold tabular-nums text-indigo-500" title="이 그룹의 배점 합계">
+                      {g.items.reduce((sum, it) => sum + scoreOf(it.sec), 0)}점
+                    </span>
+                  )}
                   <div className="flex flex-shrink-0 items-center gap-0.5">
                     <button onClick={() => moveGroup(g.key, -1)} disabled={gi === 0} title="그룹을 위로" className="text-indigo-300 hover:text-indigo-600 disabled:opacity-30 disabled:hover:text-indigo-300 px-1.5">▲</button>
                     <button onClick={() => moveGroup(g.key, 1)} disabled={gi === groups.length - 1} title="그룹을 아래로" className="text-indigo-300 hover:text-indigo-600 disabled:opacity-30 disabled:hover:text-indigo-300 px-1.5">▼</button>
@@ -315,6 +324,12 @@ export default function ReportTemplateForm({ form, setForm, descriptionAction = 
             ))}
           </div>
           <button onClick={addGroup} className="mt-3 text-xs text-indigo-600 hover:text-indigo-800 font-medium">+ 새 그룹 추가</button>
+          {/* 섹션을 스크롤하는 동안 화면 아래에 붙어 있는 배점 합계 */}
+          <div className="pointer-events-none sticky bottom-4 z-10 mt-3 flex justify-end">
+            <span className={`pointer-events-auto rounded-full px-4 py-2 text-sm font-bold tabular-nums shadow-lg ${totalScore > 0 ? 'bg-indigo-700 text-white' : 'border border-gray-200 bg-white text-gray-400'}`}>
+              {totalScore > 0 ? `총 배점 ${totalScore}점 · 배점 넣은 칸 ${scoredCount}개` : '배점 없음'}
+            </span>
+          </div>
         </div>
     </div>
   )
