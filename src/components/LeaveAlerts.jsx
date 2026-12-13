@@ -45,6 +45,7 @@ export default function LeaveAlerts({ submissions, onSelect }) {
   const [logOpen, setLogOpen] = useState(false)
   const [soundOn, setSoundOn] = useState(readSoundPref)
   const [unseen, setUnseen] = useState(0)
+  const [seenKeys, setSeenKeys] = useState(() => new Set()) // 목록을 열어 확인한 알림 — 확인한 알림은 숫자·빨간 표시에서 뺀다
   const soundOnRef = useRef(soundOn)
   soundOnRef.current = soundOn
 
@@ -94,9 +95,17 @@ export default function LeaveAlerts({ submissions, onSelect }) {
   }
 
   function select(alert) {
+    setToasts(t => t.filter(x => x.key !== alert.key))
+    setSeenKeys(prev => new Set(prev).add(alert.key))
     const sub = submissions.find(s => s.id === alert.subId)
     if (sub) onSelect(sub)
   }
+
+  const newCount = alerts.filter(a => !seenKeys.has(a.key)).length
+  // 목록을 열면(또는 열어 둔 채 새 알림이 오면) 모두 확인한 것으로 친다
+  useEffect(() => {
+    if (logOpen && newCount > 0) setSeenKeys(new Set(alerts.map(a => a.key)))
+  }, [logOpen, newCount, alerts])
 
   return (
     <>
@@ -127,6 +136,9 @@ export default function LeaveAlerts({ submissions, onSelect }) {
                 <button onClick={toggleSound} className="text-xs text-gray-500 hover:text-indigo-600">
                   {soundOn ? '🔔 소리 켜짐' : '🔕 소리 꺼짐'}
                 </button>
+                {alerts.length > 0 && (
+                  <button onClick={() => { setAlerts([]); setSeenKeys(new Set()) }} className="text-xs text-gray-400 hover:text-red-600" title="지금까지 쌓인 알림 목록을 비웁니다(학생 기록은 그대로)">목록 비우기</button>
+                )}
                 <button onClick={() => setLogOpen(false)} className="text-lg leading-none text-gray-400 hover:text-gray-600" aria-label="닫기">×</button>
               </div>
             </div>
@@ -151,9 +163,10 @@ export default function LeaveAlerts({ submissions, onSelect }) {
         ) : (
           <button
             onClick={() => setLogOpen(true)}
-            className={`rounded-full border px-4 py-2 text-sm font-medium shadow-lg ${alerts.length ? 'border-red-200 bg-red-50 text-red-700' : 'border-gray-200 bg-white text-gray-600'}`}
+            className={`rounded-full border px-4 py-2 text-sm font-medium shadow-lg ${newCount ? 'border-red-200 bg-red-50 text-red-700' : 'border-gray-200 bg-white text-gray-600'}`}
+            title={alerts.length ? `이 화면을 연 뒤 이탈 ${alerts.length}건${newCount ? ` · 새 알림 ${newCount}건` : ' · 모두 확인함'}` : undefined}
           >
-            🚨 이탈 알림 {alerts.length > 0 && `(${alerts.length})`}
+            🚨 이탈 알림 {newCount > 0 && `(${newCount})`}
           </button>
         )}
       </div>

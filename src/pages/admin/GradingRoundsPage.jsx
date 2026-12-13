@@ -4,7 +4,7 @@ import { useAuth } from '../../App.jsx'
 import AppHeader from '../../components/brand/AppHeader.jsx'
 import { getAssignment } from '../../services/essay.js'
 import { getTemplate } from '../../services/reportTemplates.js'
-import { currentSnapshot, getCurrentRound, listRounds, restoreRound, startNewRound } from '../../services/gradingRounds.js'
+import { currentSnapshot, deleteRound, getCurrentRound, listRounds, restoreRound, startNewRound } from '../../services/gradingRounds.js'
 import { compareRounds, correlation, snapshotStats } from '../../utils/gradingRounds.js'
 import { gradableSections, maxTotal, normalizeRubric, RUBRIC_MODES } from '../../utils/grading.js'
 import { resolveStudentIdentity } from '../../utils/studentIdentity.js'
@@ -44,6 +44,7 @@ export default function GradingRoundsPage() {
   const [busy, setBusy] = useState('')
   const [starting, setStarting] = useState(false)
   const [hideScores, setHideScores] = useState(true)
+  const [useSetRubrics, setUseSetRubrics] = useState(true)
   const [pick, setPick] = useState({ a: null, b: CURRENT })
   const [openRow, setOpenRow] = useState(null)
   const [openRubric, setOpenRubric] = useState(null)
@@ -101,7 +102,7 @@ export default function GradingRoundsPage() {
 
   function doStart() {
     run('새 회차 시작', async () => {
-      const n = await startNewRound(assignment, template, { hideScores })
+      const n = await startNewRound(assignment, template, { hideScores, useSetRubrics: ownCount > 0 && useSetRubrics })
       setStarting(false)
       await reload()
       if (window.confirm(`${n}차 채점을 시작했습니다. 채점 화면으로 갈까요?`)) navigate(`/admin/assignments/${assignmentId}/grade`)
@@ -109,11 +110,17 @@ export default function GradingRoundsPage() {
   }
 
   function doRestore(round) {
-    if (!window.confirm(`지금 점수를 ${round.label}(으)로 되돌릴까요?\n\n지금 채점은 먼저 새 회차로 보관하므로 다시 되돌릴 수 있습니다. ${round.label} 때의 이 배정 채점 기준도 함께 돌아옵니다.`)) return
+    if (!window.confirm(`지금 점수를 ${round.label}(으)로 되돌릴까요?\n\n지금 채점은 먼저 새 회차로 보관하므로 다시 되돌릴 수 있습니다. ${round.label} 때 이 배정에서 따로 고친 기준도 함께 돌아옵니다. 문항 세트 기준(모범답안)은 다른 배정도 쓰므로 그대로 두며, 그때 내용은 '그때 기준'에서 볼 수 있어요.`)) return
     run('되돌리기', async () => { await restoreRound(assignment, template, round); await reload() })
   }
 
-  if (error && !assignment) {
+  function doDelete(round) {
+    const after = rounds.length // 지운 뒤 지금 회차 번호 = 남은 회차 수 + 1
+    if (!window.confirm(`${round.label} 보관본을 지울까요? 되살릴 수 없습니다.\n\n지금 점수는 바뀌지 않습니다. 남은 회차는 1차부터 다시 번호를 매기고, 지금 채점은 ${after}차가 됩니다.`)) return
+    run('회차 지우기', async () => { await deleteRound(assignment, round.id); await reload() })
+  }
+
+  if (error && (!assignment || !rounds || !current || !now)) { // 불러오기 실패 — 돌기만 하지 않게 이유를 보여 준다
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-3">
         <p className="text-sm text-red-600">{error}</p>
@@ -123,6 +130,7 @@ export default function GradingRoundsPage() {
   }
 
   const max = template ? maxTotal(template) : 0
+  const ownCount = Object.keys(current?.rubrics || {}).length // 이 배정에서 따로 고친 기준 수
   const secs = template ? gradableSections(template) : []
   const options = [...(rounds || []).map(x => ({ id: x.id, label: x.label })), { id: CURRENT, label: `지금(${current?.n || 1}차)` }]
 
@@ -157,9 +165,18 @@ export default function GradingRoundsPage() {
                 <ul className="mt-1 list-disc space-y-0.5 pl-5">
                   <li>지금 점수(문항 점수·고른 기준·채점 이유·총점)와 채점 기준을 <b>{current.n}차</b>로 보관합니다.</li>
                   <li>모든 학생의 점수를 비우고 처음부터 다시 채점합니다(1차 점수는 채점 화면에 보이지 않아요).</li>
-                  <li>채점 기준은 지금 것을 그대로 두니, 채점 화면에서 새 기준으로 고쳐 쓰세요. 미참여 점수는 그대로입니다.</li>
+                  <li>지금 채점 기준(문항 세트 기준과 이 배정에서 고친 기준)도 {current.n}차에 함께 보관합니다. 미참여 점수는 그대로입니다.</li>
+                  <li><b>모범답안·채점 방법을 문항 세트에서 고칠 거라면, {current.n + 1}차를 먼저 시작한 뒤에 고치세요</b> — 그래야 {current.n}차 기준이 고치기 전 그대로 보관됩니다. 고친 뒤에는 채점 화면을 새로고침하세요.</li>
                   <li>언제든 이 화면에서 {current.n}차와 비교하거나 {current.n}차로 되돌릴 수 있습니다.</li>
                 </ul>
+                {ownCount > 0 && (
+                  <label className="mt-3 flex items-start gap-2 font-medium">
+                    <input type="checkbox" className="mt-1" checked={useSetRubrics} onChange={e => setUseSetRubrics(e.target.checked)} />
+                    <span>이 배정에서 따로 고친 기준 {ownCount}개를 비우고 <b>문항 세트 기준</b>으로 채점
+                      <span className="block text-xs font-normal text-indigo-800/80">따로 고친 기준이 있으면 문항 세트를 고쳐도 이 배정에는 예전 기준이 보입니다. 비운 기준은 {current.n}차 보관본에 남아 되돌리면 돌아옵니다.</span>
+                    </span>
+                  </label>
+                )}
                 <label className="mt-3 flex items-center gap-2 font-medium">
                   <input type="checkbox" checked={hideScores} onChange={e => setHideScores(e.target.checked)} />
                   재채점하는 동안 학생 화면의 점수 비공개(채점을 마친 뒤 대시보드에서 다시 공개)
@@ -193,6 +210,7 @@ export default function GradingRoundsPage() {
                           <button onClick={() => setOpenRubric(openRubric === x.id ? null : x.id)} className="rounded-lg px-2.5 py-1 text-xs text-slate-500 hover:bg-slate-100">{openRubric === x.id ? '기준 접기' : '그때 기준'}</button>
                           <button onClick={() => setPick({ a: x.id, b: CURRENT })} className="rounded-lg border border-indigo-200 px-2.5 py-1 text-xs font-medium text-indigo-600 hover:bg-indigo-50">지금과 비교</button>
                           <button disabled={!!busy} onClick={() => doRestore(x)} className="rounded-lg px-2.5 py-1 text-xs text-slate-500 hover:bg-amber-50 hover:text-amber-700 disabled:opacity-40">이 회차로 되돌리기</button>
+                          <button disabled={!!busy} onClick={() => doDelete(x)} className="rounded-lg px-2.5 py-1 text-xs text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-40">지우기</button>
                         </div>
                       </div>
                       {openRubric === x.id && (
