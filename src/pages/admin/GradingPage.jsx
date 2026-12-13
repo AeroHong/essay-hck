@@ -7,6 +7,7 @@ import { findSiblingRubrics, getTemplateRubrics, resetRubric, saveRubric, saveTe
 import { subscribeExperimentResults } from '../../services/experiments.js'
 import { useTeamExperimentResults } from '../../hooks/useTeamExperimentResults.js'
 import { useDataPlacements } from '../../hooks/useDataPlacements.js'
+import TeamDataView from '../../components/grading/TeamDataView.jsx'
 import AppHeader from '../../components/brand/AppHeader.jsx'
 import AnnotatedAnswer from '../../components/feedback/AnnotatedAnswer.jsx'
 import RedMark from '../../components/grading/RedMark.jsx'
@@ -521,6 +522,9 @@ export default function GradingPage() {
                   {pending && <span className="red-score red-score--pencil absolute bottom-0 right-0 text-4xl leading-none">{pending.score}<span className="font-sans text-xl">?</span></span>}
                 </div>
                 <div>
+                  {sec.type === 'dataset' ? (
+                    <TeamDataView design={dataDesign} place={placements[current.sub.studentUid] || null} studentUid={current.sub.studentUid} />
+                  ) : <>
                   {isBlank(current) && <p className="mb-3 rounded-xl border border-dashed border-gray-300 bg-gray-50 px-4 py-6 text-center text-sm font-semibold text-gray-500">이 문항에 답을 작성하지 않았습니다</p>}
                   {/* 답이 없어도 문항 위에 남긴 풀이 필기는 보여 준다 */}
                   {(!isBlank(current) || answer?.promptInk?.items?.length > 0 || answer?.groupInk?.items?.length > 0) && (
@@ -532,6 +536,7 @@ export default function GradingPage() {
                       experimentResult={experimentResults[current.sub.studentUid] || teamResults[current.sub.studentUid]}
                     />
                   )}
+                  </>}
                 </div>
               </div>
               <div className="mt-5 flex justify-between gap-2">

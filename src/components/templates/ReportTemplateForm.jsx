@@ -289,7 +289,20 @@ export default function ReportTemplateForm({ form, setForm, descriptionAction = 
                         />
                       </div>
                     </div>}
-                    {rubrics && !isAutoSection(s) && Number(s.maxScore) > 0 && (
+                    {isAutoSection(s) && (
+                      <div className="flex w-fit items-center gap-1.5">
+                        <span className="text-xs text-gray-400">배점(선택, {s.type === 'dataset' ? '모둠 데이터 입력을' : '실험 결과를'} 채점할 때)</span>
+                        <input
+                          type="number"
+                          className={inputClass}
+                          style={{ width: '5rem' }}
+                          value={s.maxScore ?? ''}
+                          onChange={e => setSection(idx, { maxScore: e.target.value })}
+                          placeholder="예: 5"
+                        />
+                      </div>
+                    )}
+                    {rubrics && Number(s.maxScore) > 0 && (
                       <RubricField value={rubrics[s.id]} max={Number(s.maxScore)} label={s.heading || s.groupLabel || '응답'} onChange={r => onRubric(s.id, r)} />
                     )}
                   </div>
